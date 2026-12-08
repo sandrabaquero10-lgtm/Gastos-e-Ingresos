@@ -354,6 +354,7 @@ function vistaBandeja() {
   if (!lista.length) {
     return `
       <header class="cabecera"><h1>Bandeja</h1></header>
+      ${tarjetaSaldo()}
       <div class="vacio">
         <div class="vacio-ico">✓</div>
         <h2>Todo al día</h2>
@@ -366,6 +367,7 @@ function vistaBandeja() {
       <div><h1>Bandeja</h1><p class="sub">${lista.length} ${lista.length === 1 ? 'movimiento' : 'movimientos'} por clasificar</p></div>
       <button class="btn-icono" data-accion="recargar" aria-label="Actualizar"><svg viewBox="0 0 24 24" class="ico"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </header>
+    ${tarjetaSaldo()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
     <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>`;
 }
