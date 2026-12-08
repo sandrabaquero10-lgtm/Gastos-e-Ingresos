@@ -12,6 +12,9 @@ const est = {
   vista: 'bandeja',
   mes: null,         // se define al iniciar
   filtro: 'todos',
+  periodo: 'mes',    // Resumen: 'mes' o 'anio'
+  anio: null,
+  busqueda: '',
   categorias: [],
   reglas: [],
   movimientos: [],
@@ -118,7 +121,7 @@ async function ajustarSaldo() {
   aviso('Saldo guardado');
   pintar();
 }
-const DIAS_RECORDATORIO = 3;
+const DIAS_RECORDATORIO = 5;
 const viejo = (m) => Date.now() - new Date(m.creado_en).getTime() > DIAS_RECORDATORIO * 864e5;
 
 function aviso(texto, tipo = 'ok') {
@@ -137,6 +140,7 @@ async function intentar(fn) {
 // ── Inicio ──
 async function iniciar() {
   est.mes = mesDe(new Date());
+  est.anio = Number(est.mes.slice(0, 4));
   est.datos = await crearDatos();
   const sesion = await est.datos.sesion();
   if (!sesion) return pantallaEntrar();
@@ -323,6 +327,9 @@ raiz.addEventListener('click', async (e) => {
     original: () => b.closest('.tarjeta').classList.toggle('ver-original'),
     mes: () => { est.mes = desplazarMes(est.mes, Number(b.dataset.paso)); pintar(); },
     filtro: () => { est.filtro = b.dataset.valor; pintar(); },
+    periodo: () => { est.periodo = b.dataset.valor; pintar(); },
+    anio: () => { est.anio += Number(b.dataset.paso); pintar(); },
+    'limpiar-busqueda': () => { est.busqueda = ''; pintar(); },
     exportar: () => exportar(b.dataset.formato, b.dataset.alcance),
     salir: async () => { localStorage.removeItem(LLAVE_HUELLA); await est.datos.salir(); pantallaEntrar(); },
     huella: async () => {
@@ -343,7 +350,36 @@ raiz.addEventListener('click', async (e) => {
   };
   await intentar(acciones[accion]);
 });
+function mostrarTip(zona) {
+  const g = zona.closest('.grafico'); if (!g) return;
+  const tip = g.querySelector('.tip');
+  const ing = Number(zona.dataset.ing), gas = Number(zona.dataset.gas), bal = ing - gas;
+  tip.innerHTML = `<b>${zona.dataset.mes}</b>
+    <span><i class="sw sw-ing"></i>Ingresos <em>${pesos(ing)}</em></span>
+    <span><i class="sw sw-gas"></i>Gastos <em>${pesos(gas)}</em></span>
+    <span class="bal">Balance <em>${bal < 0 ? '−' : ''}${pesos(Math.abs(bal))}</em></span>`;
+  tip.hidden = false;
+  const caja = g.getBoundingClientRect(), z = zona.getBoundingClientRect();
+  const centro = z.left + z.width / 2 - caja.left;
+  tip.style.left = `${Math.max(tip.offsetWidth / 2, Math.min(caja.width - tip.offsetWidth / 2, centro))}px`;
+  g.querySelectorAll('.col-mes').forEach((c) => c.classList.toggle('apagada', c !== zona.closest('.col-mes')));
+}
+function ocultarTip(g) {
+  g.querySelector('.tip').hidden = true;
+  g.querySelectorAll('.col-mes').forEach((c) => c.classList.remove('apagada'));
+}
+raiz.addEventListener('pointerover', (e) => { const z = e.target.closest('.zona-toque'); if (z) mostrarTip(z); });
+raiz.addEventListener('pointerout', (e) => {
+  const g = e.target.closest('.grafico');
+  if (g && !g.contains(e.relatedTarget)) ocultarTip(g);
+});
+
 raiz.addEventListener('input', (e) => {
+  if (e.target.id === 'buscar') {
+    est.busqueda = e.target.value;
+    $('#resultados').innerHTML = listaMovimientos();
+    return;
+  }
   if (e.target.matches('[data-nota]')) est.notas[e.target.dataset.nota] = e.target.value;
 });
 
@@ -397,7 +433,7 @@ function tarjeta(m) {
     <article class="tarjeta">
       <div class="tarjeta-top">
         <span class="etiqueta etiqueta-${m.tipo}">${m.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}${m.subtipo ? ' · ' + m.subtipo.replace('consignacion', 'consignación') : ''}</span>
-        <span class="fecha">${fmtCorta.format(new Date(fechaMov(m)))}${viejo(m) ? ' · <b class="tarde">hace +3 días</b>' : ''}</span>
+        <span class="fecha">${fmtCorta.format(new Date(fechaMov(m)))}${viejo(m) ? ` · <b class="tarde">hace +${DIAS_RECORDATORIO} días</b>` : ''}</span>
       </div>
       <div class="tarjeta-cuerpo">
         <h3 class="contraparte">${esc(m.contraparte)}</h3>
@@ -485,21 +521,50 @@ function selectorMes() {
 }
 const delMes = () => movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)) === est.mes);
 
-function vistaMovimientos() {
-  let lista = delMes();
+const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const fmtDiaAnio = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ });
+
+// ¿Este movimiento coincide con lo que se busca? (nombre, nota, categoría o monto)
+function coincide(m, q) {
+  const digitos = q.replace(/\D/g, '');
+  if (digitos.length >= 3 && String(Math.round(Number(m.monto) || 0)).includes(digitos)) return true;
+  const texto = sinTildes([m.contraparte, m.nota, categoria(m.categoria_id)?.nombre, m.ambito,
+    esInterno(m) ? 'entre mis cuentas' : '', m.tipo, m.subtipo].join(' '));
+  return sinTildes(q).trim().split(/\s+/).every((palabra) => texto.includes(palabra));
+}
+
+function listaMovimientos() {
+  const q = est.busqueda.trim();
+  let lista = q ? movReales().filter((m) => fechaMov(m) && coincide(m, q)) : delMes();
   if (est.filtro !== 'todos') lista = lista.filter((m) => m.ambito === est.filtro);
   const grupos = {};
   for (const m of lista) (grupos[diaDe(fechaMov(m))] ||= []).push(m);
+  const fmt = q ? fmtDiaAnio : fmtDia;
+  const cabeza = q
+    ? `<p class="resultado-busqueda">${lista.length} ${lista.length === 1 ? 'resultado' : 'resultados'} en todos los meses
+         <button class="enlace" data-accion="limpiar-busqueda">Limpiar</button></p>`
+    : '';
+  if (!lista.length) {
+    return cabeza + `<div class="vacio"><p>${q ? 'No encontré movimientos con esa búsqueda.' : 'No hay movimientos en este mes.'}</p></div>`;
+  }
+  return cabeza + Object.entries(grupos).map(([dia, ms]) => `
+      <section class="grupo-dia">
+        <h4>${capital(fmt.format(new Date(dia + 'T12:00:00-05:00')))}</h4>
+        <div class="lista">${ms.map(fila).join('')}</div>
+      </section>`).join('');
+}
+
+function vistaMovimientos() {
   const filtros = [['todos', 'Todos'], ['personal', 'Personal'], ['trabajo', 'Trabajo']];
   return `
-    <header class="cabecera"><h1>Movimientos</h1>${selectorMes()}</header>
+    <header class="cabecera"><h1>Movimientos</h1>${est.busqueda.trim() ? '' : selectorMes()}</header>
+    <label class="buscador">
+      <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="buscar" type="search" enterkeyhint="search" autocomplete="off"
+        placeholder="Buscar: nombre, nota, categoría o monto" value="${esc(est.busqueda)}" aria-label="Buscar movimientos">
+    </label>
     <div class="filtros">${filtros.map(([v, t]) => `<button class="chip ${est.filtro === v ? 'chip-activo' : ''}" data-accion="filtro" data-valor="${v}">${t}</button>`).join('')}</div>
-    ${!lista.length ? '<div class="vacio"><p>No hay movimientos en este mes.</p></div>' : ''}
-    ${Object.entries(grupos).map(([dia, ms]) => `
-      <section class="grupo-dia">
-        <h4>${capital(fmtDia.format(new Date(dia + 'T12:00:00-05:00')))}</h4>
-        <div class="lista">${ms.map(fila).join('')}</div>
-      </section>`).join('')}`;
+    <div id="resultados">${listaMovimientos()}</div>`;
 }
 
 function fila(m) {
@@ -511,7 +576,8 @@ function fila(m) {
       <span class="fila-ico">🔄</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>Entre mis cuentas · ${fmtHora.format(new Date(fechaMov(m)))}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>Entre mis cuentas${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-interno">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
     </button>`;
@@ -521,14 +587,183 @@ function fila(m) {
       <span class="fila-ico ${m.ambito ? 'ico-' + m.ambito : ''}">${sinClasificar ? '•' : esc(c?.icono || '•')}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''} · ${fmtHora.format(new Date(fechaMov(m)))}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
     </button>`;
 }
 
 // ── RESUMEN ──
+function selectorPeriodo() {
+  return `
+    <div class="segmentado periodo">
+      <button type="button" class="${est.periodo === 'mes' ? 'activo' : ''}" data-accion="periodo" data-valor="mes">Mes</button>
+      <button type="button" class="${est.periodo === 'anio' ? 'activo' : ''}" data-accion="periodo" data-valor="anio">Año</button>
+    </div>`;
+}
+function selectorAnio() {
+  return `
+    <div class="selector-mes">
+      <button class="btn-icono" data-accion="anio" data-paso="-1" aria-label="Año anterior"><svg viewBox="0 0 24 24" class="ico"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <span>${est.anio}</span>
+      <button class="btn-icono" data-accion="anio" data-paso="1" aria-label="Año siguiente"><svg viewBox="0 0 24 24" class="ico"><path d="M9 18l6-6-6-6"/></svg></button>
+    </div>`;
+}
+
+const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const MESES_LARGOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+// Datos del año: totales por mes, por ámbito y por categoría.
+function datosAnio(anio) {
+  const lista = movReales().filter((m) => m.tipo && m.monto && !esInterno(m) && fechaMov(m) && mesDe(fechaMov(m)).startsWith(anio + '-'));
+  const meses = MESES_CORTOS.map((corto, i) => ({ corto, largo: MESES_LARGOS[i], ing: 0, gas: 0 }));
+  const amb = { personal: { ing: 0, gas: 0 }, trabajo: { ing: 0, gas: 0 } };
+  const porCat = {};
+  for (const m of lista) {
+    const v = Number(m.monto);
+    const i = Number(mesDe(fechaMov(m)).slice(5)) - 1;
+    meses[i][m.tipo === 'ingreso' ? 'ing' : 'gas'] += v;
+    if (amb[m.ambito]) amb[m.ambito][m.tipo === 'ingreso' ? 'ing' : 'gas'] += v;
+    if (m.tipo === 'gasto') {
+      const k = m.estado === 'clasificado' ? m.categoria_id : 'sin';
+      porCat[k] = (porCat[k] || 0) + v;
+    }
+  }
+  const anioActual = Number(mesDe(new Date()).slice(0, 4));
+  const ultimo = anio < anioActual ? 12 : anio === anioActual ? Number(mesDe(new Date()).slice(5)) : 0;
+  const primero = meses.findIndex((x) => x.ing || x.gas);
+  const nMeses = primero < 0 ? 1 : Math.max(1, ultimo - primero);
+  const ingresos = meses.reduce((s, x) => s + x.ing, 0);
+  const gastos = meses.reduce((s, x) => s + x.gas, 0);
+  return { lista, meses, amb, porCat, ultimo, nMeses, ingresos, gastos };
+}
+
+// "Redondea" el máximo del eje a un número bonito (1, 2, 2,5 o 5 × potencia de 10).
+function ejeBonito(max) {
+  if (max <= 0) return { tope: 100000, paso: 25000 };
+  const bruto = max / 4;
+  const mag = 10 ** Math.floor(Math.log10(bruto));
+  const n = bruto / mag;
+  const paso = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
+  return { tope: paso * Math.ceil(max / paso), paso };
+}
+function compacto(n) {
+  if (n >= 1e6) return `$${(n / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 1 })} M`;
+  if (n >= 1e3) return `$${Math.round(n / 1e3).toLocaleString('es-CO')} mil`;
+  return `$${n}`;
+}
+// Barra con las esquinas de arriba redondeadas (4 px) y base recta sobre el eje.
+function barra(x, y, w, h) {
+  if (h <= 0) return '';
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+function graficoMeses(d) {
+  const ancho = $('.contenido')?.clientWidth || window.innerWidth;
+  const W = Math.round(Math.min(680, Math.max(300, ancho - 64))), H = W < 480 ? 210 : 240;
+  const izq = 50, der = 4, arr = 10, abj = 24;
+  const plotW = W - izq - der, plotH = H - arr - abj;
+  const max = Math.max(0, ...d.meses.map((x) => Math.max(x.ing, x.gas)));
+  const { tope, paso } = ejeBonito(max);
+  const y = (v) => arr + plotH - (v / tope) * plotH;
+  const col = plotW / 12;
+  const bw = Math.max(4, Math.min(16, (col - (W < 480 ? 6 : 12)) / 2));
+  let lineas = '';
+  for (let v = 0; v <= tope + 1e-6; v += paso) {
+    lineas += `<line x1="${izq}" x2="${W - der}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? 'eje' : 'rejilla'}"/>
+      <text x="${izq - 8}" y="${y(v) + 4}" text-anchor="end" class="etq-eje">${compacto(v)}</text>`;
+  }
+  const barras = d.meses.map((m, i) => {
+    const cx = izq + col * i + col / 2;
+    const futuro = i + 1 > d.ultimo;
+    return `
+      <g class="col-mes ${futuro ? 'futuro' : ''}" data-col="${i}">
+        <path d="${barra(cx - bw - 1, y(m.ing), bw, y(0) - y(m.ing))}" class="b-ing"/>
+        <path d="${barra(cx + 1, y(m.gas), bw, y(0) - y(m.gas))}" class="b-gas"/>
+        <text x="${cx}" y="${H - 8}" text-anchor="middle" class="etq-eje">${m.corto}</text>
+        <rect x="${izq + col * i}" y="${arr}" width="${col}" height="${plotH + abj}" class="zona-toque"
+          data-mes="${m.largo}" data-ing="${m.ing}" data-gas="${m.gas}"/>
+      </g>`;
+  }).join('');
+  const resumenTexto = d.meses.filter((m) => m.ing || m.gas)
+    .map((m) => `${m.largo}: ingresos ${pesos(m.ing)}, gastos ${pesos(m.gas)}`).join('; ');
+  return `
+    <div class="leyenda">
+      <span><i class="sw sw-ing"></i>Ingresos</span>
+      <span><i class="sw sw-gas"></i>Gastos</span>
+    </div>
+    <div class="grafico">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ingresos y gastos por mes. ${esc(resumenTexto) || 'Sin datos'}">
+        ${lineas}${barras}
+      </svg>
+      <div class="tip" hidden></div>
+    </div>`;
+}
+
+function vistaAnio() {
+  const d = datosAnio(est.anio);
+  const balance = d.ingresos - d.gastos;
+  const tra = d.amb.trabajo, per = d.amb.personal;
+  const filasCat = Object.entries(d.porCat).map(([k, v]) => {
+    const c = k === 'sin' ? { nombre: 'Sin clasificar', icono: '•', ambito: 'sin' } : categoria(Number(k)) || { nombre: 'Otra', icono: '•' };
+    return { c, v };
+  }).sort((a, b) => b.v - a.v);
+  const maxCat = Math.max(1, ...filasCat.map((x) => x.v));
+  const conDatos = d.meses.some((m) => m.ing || m.gas);
+  return `
+    <header class="cabecera"><h1>Resumen</h1>${selectorAnio()}</header>
+    ${selectorPeriodo()}
+    <section class="kpis">
+      <div class="kpi"><small>Ingresos ${est.anio}</small><b class="monto-ingreso">${pesos(d.ingresos)}</b></div>
+      <div class="kpi"><small>Gastos ${est.anio}</small><b>${pesos(d.gastos)}</b></div>
+      <div class="kpi kpi-balance ${balance < 0 ? 'negativo' : ''}"><small>Balance del año</small><b>${balance < 0 ? '−' : ''}${pesos(Math.abs(balance))}</b></div>
+    </section>
+
+    <section class="panel">
+      <h3>Mes a mes</h3>
+      ${conDatos ? graficoMeses(d) : '<p class="ayuda">Todavía no hay movimientos en este año.</p>'}
+      ${conDatos ? `
+      <details class="tabla-det">
+        <summary>Ver tabla por mes</summary>
+        <table class="tabla">
+          <thead><tr><th>Mes</th><th>Ingresos</th><th>Gastos</th><th>Balance</th></tr></thead>
+          <tbody>${d.meses.map((m, i) => (i + 1 > d.ultimo && !m.ing && !m.gas) ? '' : `
+            <tr><td>${m.largo}</td><td>${pesos(m.ing)}</td><td>${pesos(m.gas)}</td>
+              <td class="${m.ing - m.gas < 0 ? 'neg' : ''}">${m.ing - m.gas < 0 ? '−' : ''}${pesos(Math.abs(m.ing - m.gas))}</td></tr>`).join('')}
+          </tbody>
+          <tfoot><tr><td>Total</td><td>${pesos(d.ingresos)}</td><td>${pesos(d.gastos)}</td><td>${balance < 0 ? '−' : ''}${pesos(Math.abs(balance))}</td></tr></tfoot>
+        </table>
+      </details>` : ''}
+    </section>
+
+    <section class="panel">
+      <h3>Para tu declaración de renta</h3>
+      <p class="ayuda">Tus ingresos y gastos de <b>trabajo</b> en ${est.anio}. Útil para tu contador o para hacer la declaración.</p>
+      <div class="renta">
+        <p>Ingresos de trabajo <span>${pesos(tra.ing)}</span></p>
+        <p>Gastos de trabajo <span>${pesos(tra.gas)}</span></p>
+        <p class="neto">Ganancia neta de trabajo <span>${pesos(tra.ing - tra.gas)}</span></p>
+        <p>Ingresos personales <span>${pesos(per.ing)}</span></p>
+      </div>
+      <p class="ayuda nota-renta">💡 Guarda los soportes (facturas, cuentas de cobro) de tus gastos de trabajo: algunos se pueden deducir. Confírmalo siempre con un contador.</p>
+      <button class="btn btn-primario" data-accion="exportar" data-formato="xlsx" data-alcance="anio">Descargar Excel ${est.anio}</button>
+    </section>
+
+    <section class="panel">
+      <h3>Gastos por categoría</h3>
+      <p class="ayuda">Con el promedio al mes. Te sirve como guía si algún día quieres ponerte un presupuesto.</p>
+      ${!filasCat.length ? '<p class="ayuda">Sin gastos este año.</p>' : `<div class="barras">${filasCat.map(({ c, v }) => `
+        <div class="barra-fila">
+          <div class="barra-etq"><span>${esc(c.icono)} ${esc(c.nombre)}</span><span><b>${pesos(v)}</b> <small>· ${pesos(v / d.nMeses)}/mes</small></span></div>
+          <div class="barra-pista"><span class="barra-relleno r-${c.ambito}" style="width:${(v / maxCat) * 100}%"></span></div>
+        </div>`).join('')}</div>`}
+    </section>`;
+}
+
 function vistaResumen() {
+  if (est.periodo === 'anio') return vistaAnio();
   const lista = delMes().filter((m) => m.tipo && m.monto && !esInterno(m));
   const suma = (f) => lista.filter(f).reduce((s, m) => s + Number(m.monto), 0);
   const ingresos = suma((m) => m.tipo === 'ingreso');
@@ -552,6 +787,7 @@ function vistaResumen() {
 
   return `
     <header class="cabecera"><h1>Resumen</h1>${selectorMes()}</header>
+    ${selectorPeriodo()}
     ${tarjetaSaldo()}
     <section class="kpis">
       <div class="kpi"><small>Ingresos</small><b class="monto-ingreso">${pesos(ingresos)}</b></div>
@@ -597,7 +833,9 @@ function vistaResumen() {
 }
 
 async function exportar(formato, alcance) {
-  const lista = (alcance === 'mes' ? delMes() : movReales())
+  const lista = (alcance === 'mes' ? delMes()
+    : alcance === 'anio' ? movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)).startsWith(est.anio + '-'))
+    : movReales())
     .slice().sort((a, b) => (fechaMov(a) || '').localeCompare(fechaMov(b) || ''));
   const filas = lista.map((m) => {
     const p = partesBogota(fechaMov(m));
@@ -616,7 +854,7 @@ async function exportar(formato, alcance) {
       Estado: m.estado === 'clasificado' ? 'Clasificado' : 'Por clasificar',
     };
   });
-  const nombre = `mis-cuentas-${alcance === 'mes' ? est.mes : 'todo'}`;
+  const nombre = `mis-cuentas-${alcance === 'mes' ? est.mes : alcance === 'anio' ? est.anio : 'todo'}`;
   if (formato === 'csv') {
     const cols = Object.keys(filas[0] || { Fecha: '' });
     const celda = (v) => (typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
@@ -629,6 +867,25 @@ async function exportar(formato, alcance) {
   hoja['!cols'] = [12, 7, 9, 16, 24, 36, 14, 16, 30, 9, 14].map((wch) => ({ wch }));
   for (let i = 0; i < filas.length; i++) for (const col of ['G', 'H']) { const ref = `${col}${i + 2}`; if (hoja[ref]) hoja[ref].z = '#,##0'; }
   const libro = XLSX.utils.book_new();
+  if (alcance === 'anio') {
+    const d = datosAnio(est.anio);
+    const porMes = d.meses.map((m) => ({ Mes: m.largo, Ingresos: m.ing, Gastos: m.gas, Balance: m.ing - m.gas }));
+    porMes.push({ Mes: 'TOTAL', Ingresos: d.ingresos, Gastos: d.gastos, Balance: d.ingresos - d.gastos });
+    const hMes = XLSX.utils.json_to_sheet(porMes);
+    hMes['!cols'] = [14, 16, 16, 16].map((wch) => ({ wch }));
+    const renta = [
+      { Concepto: 'Ingresos de trabajo', Valor: d.amb.trabajo.ing },
+      { Concepto: 'Gastos de trabajo', Valor: d.amb.trabajo.gas },
+      { Concepto: 'Ganancia neta de trabajo', Valor: d.amb.trabajo.ing - d.amb.trabajo.gas },
+      { Concepto: 'Ingresos personales', Valor: d.amb.personal.ing },
+      { Concepto: 'Gastos personales', Valor: d.amb.personal.gas },
+    ];
+    const hRenta = XLSX.utils.json_to_sheet(renta);
+    hRenta['!cols'] = [{ wch: 28 }, { wch: 16 }];
+    for (const h of [hMes, hRenta]) for (const ref of Object.keys(h)) if (!ref.startsWith('!') && typeof h[ref].v === 'number') h[ref].z = '#,##0';
+    XLSX.utils.book_append_sheet(libro, hRenta, 'Para la renta');
+    XLSX.utils.book_append_sheet(libro, hMes, 'Por mes');
+  }
   XLSX.utils.book_append_sheet(libro, hoja, 'Movimientos');
   XLSX.writeFile(libro, nombre + '.xlsx');
 }

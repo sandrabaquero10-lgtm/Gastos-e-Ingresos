@@ -67,7 +67,7 @@ function datosNube(sb) {
 
 // ── Modo demostración: datos de ejemplo (ficticios) guardados en este navegador ──
 function datosDemo() {
-  const LLAVE = 'mis-cuentas-demo-v1';
+  const LLAVE = 'mis-cuentas-demo-v2';
   let db = JSON.parse(localStorage.getItem(LLAVE) || 'null') || semilla();
   const guardar = () => localStorage.setItem(LLAVE, JSON.stringify(db));
   const id = () => crypto.randomUUID();
@@ -145,10 +145,28 @@ function semilla() {
     return { id: crypto.randomUUID(), creado_en: d.toISOString(), origen: contraparte.includes('efectivo') || contraparte.includes('Taxi') ? 'manual' : 'sms',
       estado: 'clasificado', tipo, monto, contraparte, fecha: d.toISOString(), ambito: cat(n).ambito, categoria_id: cat(n).id, pregunta: false };
   });
+  // Meses anteriores (ejemplo) para ver el gráfico mes a mes.
+  const pasados = [];
+  for (let k = 1; k <= 10; k++) {
+    const base = new Date(hoy.getFullYear(), hoy.getMonth() - k, 12, 12);
+    const plan = [
+      ['ingreso', 900000 + ((k * 370000) % 1600000), 'Pago de cliente', 'CLIENTE ' + k],
+      ['gasto', 180000 + ((k * 53000) % 160000), 'Mercado', 'MERCADO LA 14'],
+      ['gasto', 59000 + ((k * 7000) % 30000), 'Servicios del hogar', 'Empocaldas'],
+      ['gasto', 29900, 'Software y apps', 'CapCut'],
+      ['gasto', 60000 + ((k * 41000) % 220000), 'Comida y restaurantes', 'RESTAURANTE'],
+      ...(k % 3 === 0 ? [['gasto', 850000, 'Equipo', 'LENTE CAMARA']] : []),
+    ];
+    for (const [tipo, monto, n, contraparte] of plan) {
+      const d = new Date(base); d.setDate(3 + pasados.length % 24);
+      pasados.push({ id: crypto.randomUUID(), creado_en: d.toISOString(), origen: 'sms', estado: 'clasificado', tipo, monto,
+        contraparte, fecha: d.toISOString(), ambito: cat(n).ambito, categoria_id: cat(n).id, pregunta: false });
+    }
+  }
   return {
     categorias: cats,
     reglas: [regla('TIENDAS ARA', 'Mercado'), regla('CAPCUT', 'Software y apps'), regla('EMPOCALDAS', 'Servicios del hogar'),
       regla('DROGUERIA', 'Salud'), regla('ESTUDIO LUZ NORTE SAS', 'Pago de cliente')],
-    movimientos: [...sms, ...clasif].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
+    movimientos: [...sms, ...clasif, ...pasados].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
   };
 }

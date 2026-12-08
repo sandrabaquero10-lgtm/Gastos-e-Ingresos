@@ -109,8 +109,9 @@ begin
   return case when nuevas = 1 then 'guardado' else 'duplicado' end;
 end $$;
 
--- ─── Para el recordatorio diario de MacroDroid ───
-create or replace function pendientes_viejos(clave text)
+-- ─── Para el recordatorio diario de MacroDroid (movimientos sin clasificar hace más de N días) ───
+drop function if exists pendientes_viejos(text);
+create or replace function pendientes_viejos(clave text, dias int default 5)
 returns int
 language plpgsql security definer set search_path = public as $$
 begin
@@ -118,18 +119,18 @@ begin
     raise exception 'Clave incorrecta' using errcode = '28000';
   end if;
   return (select count(*) from movimientos
-          where estado <> 'clasificado' and creado_en < now() - interval '3 days');
+          where estado <> 'clasificado' and creado_en < now() - make_interval(days => greatest(dias, 0)));
 end $$;
 
 -- Permisos: quién puede llamar cada función
 revoke all on function es_duena()                from public;
 revoke all on function reclamar_duena()          from public;
 revoke all on function recibir_sms(text, text)   from public;
-revoke all on function pendientes_viejos(text)   from public;
+revoke all on function pendientes_viejos(text, int) from public;
 grant execute on function es_duena()               to authenticated;
 grant execute on function reclamar_duena()         to authenticated;
 grant execute on function recibir_sms(text, text)  to anon, authenticated;
-grant execute on function pendientes_viejos(text)  to anon, authenticated;
+grant execute on function pendientes_viejos(text, int) to anon, authenticated;
 
 -- ─── Categorías iniciales ───
 insert into categorias (nombre, ambito, tipo, icono, orden)

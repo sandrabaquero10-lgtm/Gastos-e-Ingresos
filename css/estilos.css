@@ -24,6 +24,8 @@
   --alerta: #B45309;
   --alerta-suave: #FDF3E2;
   --peligro: #C2362B;
+  --serie-ing: #0B6E4A;   /* gráfico: ingresos (validado para daltonismo) */
+  --serie-gas: #EE7A2E;   /* gráfico: gastos */
   --radio: 20px;
   --radio-chico: 12px;
   --sombra: 0 1px 2px rgba(24, 23, 28, .04), 0 6px 24px -8px rgba(24, 23, 28, .10);
@@ -53,6 +55,8 @@
     --alerta: #F5B454;
     --alerta-suave: #33260F;
     --peligro: #FF7A6E;
+    --serie-ing: #21A872;
+    --serie-gas: #E76624;
     --sombra: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px -8px rgba(0, 0, 0, .5);
     color-scheme: dark;
   }
@@ -371,6 +375,60 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .btn-interno:hover { border-color: var(--tinta-3); }
 .monto-interno { color: var(--tinta-3); }
 [hidden] { display: none !important; }
+
+/* ── Resumen: Mes / Año ── */
+.segmentado.periodo { margin: -6px 0 16px; }
+.segmentado.periodo button.activo { background: var(--superficie); color: var(--tinta); box-shadow: var(--sombra); }
+
+/* ── Gráfico mes a mes ── */
+.leyenda { display: flex; gap: 16px; font-size: 13px; color: var(--tinta-2); font-weight: 600; margin-top: -4px; }
+.leyenda span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.sw-ing { background: var(--serie-ing); }
+.sw-gas { background: var(--serie-gas); }
+.grafico { position: relative; margin: 0 -6px; }
+.grafico svg { display: block; width: 100%; height: auto; overflow: visible; }
+.grafico .rejilla { stroke: var(--linea); stroke-width: 1; stroke-dasharray: 2 4; }
+.grafico .eje { stroke: var(--tinta-3); stroke-width: 1; }
+.grafico .etq-eje { fill: var(--tinta-3); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.grafico .b-ing { fill: var(--serie-ing); }
+.grafico .b-gas { fill: var(--serie-gas); }
+.grafico .zona-toque { fill: transparent; cursor: pointer; }
+.grafico .col-mes path { transition: opacity .15s; }
+.grafico .col-mes.apagada path { opacity: .3; }
+.grafico .col-mes.futuro .etq-eje { opacity: .45; }
+.tip {
+  position: absolute; top: -6px; transform: translate(-50%, -100%); z-index: 5; pointer-events: none;
+  min-width: 190px; white-space: nowrap; padding: 10px 12px; border-radius: 12px; display: grid; gap: 4px;
+  background: var(--tinta); color: var(--fondo); font-size: 12.5px; box-shadow: var(--sombra-fuerte);
+}
+.tip b { font-size: 13px; }
+.tip span { display: flex; align-items: center; gap: 6px; }
+.tip em { font-style: normal; font-weight: 700; margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+.tip .bal { border-top: 1px solid color-mix(in srgb, var(--fondo) 25%, transparent); padding-top: 4px; margin-top: 2px; }
+.tabla-det summary { cursor: pointer; font-size: 13.5px; font-weight: 650; color: var(--tinta-2); }
+.tabla { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.tabla th { text-align: right; color: var(--tinta-3); font-weight: 650; font-size: 12px; padding: 6px 4px; }
+.tabla td { text-align: right; padding: 7px 4px; border-top: 1px solid var(--linea); }
+.tabla th:first-child, .tabla td:first-child { text-align: left; }
+.tabla tfoot td { font-weight: 800; border-top: 2px solid var(--tinta-3); }
+.tabla .neg { color: var(--peligro); }
+.renta { display: grid; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--superficie-2); }
+.renta p { margin: 0; padding: 6px 0; display: flex; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--tinta-2); }
+.renta p span { color: var(--tinta); font-weight: 750; font-variant-numeric: tabular-nums; }
+.renta .neto { border-top: 1px solid var(--linea); border-bottom: 1px solid var(--linea); }
+.renta .neto span { color: var(--trabajo); }
+.nota-renta { font-size: 12.5px; }
+
+/* ── Buscador ── */
+.buscador {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 0 14px;
+  background: var(--superficie); border: 1.5px solid var(--linea); border-radius: 14px; color: var(--tinta-3);
+}
+.buscador:focus-within { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento-suave); }
+.buscador input { border: 0; box-shadow: none !important; padding: 0; background: transparent; }
+.fila-texto .fecha-fila { font-size: 12px; color: var(--tinta-3); opacity: .85; }
+.resultado-busqueda { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 12px; color: var(--tinta-2); font-size: 13.5px; font-weight: 600; }
 
 /* ── Saldo actual ── */
 .saldo {
