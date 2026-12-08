@@ -716,6 +716,15 @@ async function abrirEditor(m) {
 // ── Arranque ──
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+  // Cuando llega una versión nueva de la app, se recarga sola (una vez).
+  if (navigator.serviceWorker.controller) {
+    let recargando = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (recargando || document.querySelector('dialog[open]')) return;
+      recargando = true;
+      location.reload();
+    });
+  }
 }
 let ocultaDesde = 0;
 const MINUTOS_BLOQUEO = 1;
