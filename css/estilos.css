@@ -362,6 +362,22 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .monto-input input { min-height: 64px; padding-left: 40px; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .original-det summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--tinta-2); margin-bottom: 8px; }
 
+/* ── Ajustes: interruptor ── */
+.fila-ajuste { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.fila-ajuste .ayuda { margin-top: 2px; }
+.interruptor {
+  position: relative; flex: none; width: 52px; height: 32px; border-radius: 16px;
+  background: var(--linea); transition: background .2s;
+}
+.interruptor span {
+  position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s;
+}
+.interruptor.on { background: var(--acento); }
+.interruptor.on span { transform: translateX(20px); }
+.btn-huella { margin-top: 30px; min-height: 54px; font-size: 16px; }
+.btn-huella .ico { width: 24px; height: 24px; }
+
 /* ── Avisos y estados ── */
 .toast {
   position: fixed; z-index: 100; left: 50%; bottom: calc(var(--nav-alto) + 84px + env(safe-area-inset-bottom));

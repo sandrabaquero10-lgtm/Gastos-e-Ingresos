@@ -61,7 +61,82 @@ async function iniciar() {
   est.datos = await crearDatos();
   const sesion = await est.datos.sesion();
   if (!sesion) return pantallaEntrar();
+  est.correo = sesion.user?.email || '';
+  if (huellaActiva()) return pantallaBloqueo();
   await cargar();
+}
+
+// ── Desbloqueo con huella (o el bloqueo de pantalla del celular) ──
+// Usa el sensor del propio celular mediante WebAuthn. La huella nunca sale del celular.
+const LLAVE_HUELLA = 'mis-cuentas-huella';
+const huellaActiva = () => !!localStorage.getItem(LLAVE_HUELLA);
+const aB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const deB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const azar = (n) => crypto.getRandomValues(new Uint8Array(n));
+
+async function huellaDisponible() {
+  try {
+    return !!(window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch { return false; }
+}
+
+async function activarHuella() {
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge: azar(32),
+    rp: { name: 'Mis cuentas', id: location.hostname },
+    user: { id: azar(16), name: est.correo || 'mis-cuentas', displayName: 'Mis cuentas' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+    timeout: 60000,
+  } });
+  localStorage.setItem(LLAVE_HUELLA, aB64(cred.rawId));
+}
+
+async function verificarHuella() {
+  await navigator.credentials.get({ publicKey: {
+    challenge: azar(32),
+    rpId: location.hostname,
+    allowCredentials: [{ type: 'public-key', id: deB64(localStorage.getItem(LLAVE_HUELLA)) }],
+    userVerification: 'required',
+    timeout: 60000,
+  } });
+}
+
+function pantallaBloqueo() {
+  est.bloqueada = true;
+  document.querySelectorAll('dialog').forEach((d) => d.close());
+  raiz.innerHTML = `
+    <main class="entrar">
+      <div class="entrar-caja">
+        <div class="marca-grande">${logo()}</div>
+        <h1>Mis cuentas</h1>
+        <p class="sub">Desbloquea para ver tus movimientos.</p>
+        <button class="btn btn-primario btn-ancho btn-huella" id="b-huella">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M12 11v3a8 8 0 0 1-1.5 4.7M8.5 7.5A5 5 0 0 1 17 11v2.5a12 12 0 0 1-.6 3.8M7 11a5 5 0 0 1 .3-1.7M7 14a11 11 0 0 1-1 4.3M20 13v-2a8 8 0 0 0-13.6-5.7M4 15.5V11a8 8 0 0 1 .5-2.8"/></svg>
+          Desbloquear con huella
+        </button>
+        <p class="error" id="err-huella" hidden></p>
+        <button class="enlace" id="b-clave" style="margin-top:18px">Usar contraseña</button>
+      </div>
+    </main>`;
+  const intentarHuella = async () => {
+    try {
+      await verificarHuella();
+      est.bloqueada = false;
+      await cargar();
+    } catch (e) {
+      const p = $('#err-huella');
+      if (p) { p.hidden = false; p.textContent = 'No se pudo verificar. Toca el botón para intentar de nuevo.'; }
+    }
+  };
+  $('#b-huella').addEventListener('click', intentarHuella);
+  $('#b-clave').addEventListener('click', async () => {
+    localStorage.removeItem(LLAVE_HUELLA);
+    est.bloqueada = false;
+    await est.datos.salir();
+    pantallaEntrar();
+  });
+  intentarHuella();
 }
 
 async function cargar() {
@@ -170,7 +245,17 @@ raiz.addEventListener('click', async (e) => {
     mes: () => { est.mes = desplazarMes(est.mes, Number(b.dataset.paso)); pintar(); },
     filtro: () => { est.filtro = b.dataset.valor; pintar(); },
     exportar: () => exportar(b.dataset.formato, b.dataset.alcance),
-    salir: async () => { await est.datos.salir(); pantallaEntrar(); },
+    salir: async () => { localStorage.removeItem(LLAVE_HUELLA); await est.datos.salir(); pantallaEntrar(); },
+    huella: async () => {
+      if (huellaActiva()) {
+        localStorage.removeItem(LLAVE_HUELLA);
+        aviso('Desbloqueo con huella desactivado');
+      } else {
+        try { await activarHuella(); aviso('¡Listo! La próxima vez entrarás con tu huella'); }
+        catch { return aviso('No se activó la huella. Intenta de nuevo.', 'error'); }
+      }
+      pintar();
+    },
     recargar: () => cargar(),
     'nueva-cat': () => nuevaCategoria(),
     'editar-cat': () => editarCategoria(Number(id)),
@@ -461,6 +546,14 @@ function vistaAjustes() {
       <p class="ayuda">${est.reglas.length} comercios y personas recordados. Cada vez que clasificas uno, la próxima vez te lo sugiere.</p>
     </section>
     <section class="panel">
+      <h3>Seguridad</h3>
+      <div class="fila-ajuste" id="ajuste-huella">
+        <div><b>Desbloquear con huella</b>
+          <p class="ayuda">${huellaActiva() ? 'Activado en este dispositivo. La app te pedirá la huella al abrirla.' : 'Entra con tu huella en vez de la contraseña, en este dispositivo.'}</p></div>
+        <button class="interruptor ${huellaActiva() ? 'on' : ''}" data-accion="huella" role="switch" aria-checked="${huellaActiva()}" aria-label="Desbloquear con huella"><span></span></button>
+      </div>
+    </section>
+    <section class="panel">
       <h3>Sesión</h3>
       <button class="btn btn-suave" data-accion="salir">Cerrar sesión</button>
     </section>`;
@@ -495,6 +588,16 @@ async function editarCategoria(id) {
   Object.assign(c, await est.datos.actualizarCategoria(id, { nombre: r.nombre.trim(), icono: r.icono.trim() || '•', activa: r.activa === 'on' }));
   aviso('Categoría actualizada'); pintar();
 }
+
+// En Ajustes: si el dispositivo no tiene huella, lo decimos en vez de mostrar el interruptor.
+new MutationObserver(async () => {
+  const caja = document.getElementById('ajuste-huella');
+  if (!caja || caja.dataset.revisado || huellaActiva()) return;
+  caja.dataset.revisado = '1';
+  if (!(await huellaDisponible())) {
+    caja.innerHTML = '<div><b>Desbloquear con huella</b><p class="ayuda">Este dispositivo o navegador no tiene huella disponible. Actívalo desde la app instalada en tu celular.</p></div>';
+  }
+}).observe(document.getElementById('app'), { childList: true, subtree: true });
 
 // ── Ventana emergente genérica (devuelve los datos del formulario o null) ──
 function dialogo({ titulo, cuerpo, aceptar, peligro }) {
@@ -614,9 +717,15 @@ async function abrirEditor(m) {
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
+let ocultaDesde = 0;
+const MINUTOS_BLOQUEO = 1;
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { ocultaDesde = Date.now(); return; }
+  if (est.bloqueada || !est.categorias.length) return;
+  // Si estuvo cerrada más de 1 minuto, vuelve a pedir la huella.
+  if (huellaActiva() && Date.now() - ocultaDesde > MINUTOS_BLOQUEO * 60e3) return pantallaBloqueo();
   // Al volver a la app, busca movimientos nuevos.
-  if (document.visibilityState === 'visible' && est.movimientos.length && !document.querySelector('dialog[open]')) intentar(cargar);
+  if (!document.querySelector('dialog[open]')) intentar(cargar);
 });
 iniciar().catch((e) => {
   console.error(e);
