@@ -715,7 +715,7 @@ async function abrirEditor(m) {
 
 // ── Arranque ──
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
 let ocultaDesde = 0;
 const MINUTOS_BLOQUEO = 1;
