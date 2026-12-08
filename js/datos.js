@@ -122,8 +122,8 @@ function semilla() {
     return `${dd}/${mm}/${d.getFullYear()} a las ${h}`;
   };
   const sms = [
-    [0, `Bancolombia: Compraste $12.410,00 en TIENDAS ARA con tu T.Deb *0000, el ${f(0, '18:07')}. Estamos cerca.`],
-    [0, `Bancolombia: ANA, recibiste una transferencia de ESTUDIO LUZ NORTE SAS por $850,000.00 en tu cuenta *0000 conectada a la llave 3000000000 el ${f(0, '09:12')}. Dudas al 018000912345.`],
+    [0, `Bancolombia: Compraste $12.410,00 en TIENDAS ARA con tu T.Deb *0000, el ${f(0, '06:07')}. Estamos cerca.`],
+    [0, `Bancolombia: ANA, recibiste una transferencia de ESTUDIO LUZ NORTE SAS por $850,000.00 en tu cuenta *0000 conectada a la llave 3000000000 el ${f(0, '05:12')}. Dudas al 018000912345.`],
     [1, `Bancolombia: Compraste $29.900,00 en CapCut con tu T.Deb *0000, el ${f(1, '00:03')}. Estamos cerca.`],
     [1, `Bancolombia: ANA, transferiste $45,000.00 a la llave @3000000000 desde tu cuenta *0000 a JUAN PEREZ GOMEZ el ${f(1, '12:53')}. Dudas al 018000912345.`],
     [5, `Bancolombia: Retiraste $120,000 en nuestro corresponsal TIENDA CENTRO en MANIZALES, el ${f(5, '08:57')}. A tu lado siempre.`],

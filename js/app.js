@@ -39,6 +39,82 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fechaMov = (m) => m.fecha || m.creado_en;
 const categoria = (id) => est.categorias.find((c) => c.id === id);
 const pendientes = () => est.movimientos.filter((m) => m.estado === 'por_clasificar' || m.estado === 'revisar');
+
+// ── Saldo actual ──
+// El saldo inicial se guarda como un movimiento especial que NO cuenta en los reportes.
+// Saldo actual = saldo inicial + ingresos − gastos registrados después de esa fecha.
+const esSaldo = (m) => m.subtipo === 'saldo_inicial';
+const movReales = () => est.movimientos.filter((m) => !esSaldo(m) && m.estado !== 'nuevo');
+const saldoInicial = () => est.movimientos.find(esSaldo);
+function saldoActual() {
+  const base = saldoInicial();
+  if (!base) return null;
+  const desde = new Date(base.fecha).getTime();
+  let total = Number(base.monto) || 0;
+  for (const m of movReales()) {
+    if (!m.tipo || !m.monto || new Date(fechaMov(m)).getTime() < desde) continue;
+    total += (m.tipo === 'ingreso' ? 1 : -1) * Number(m.monto);
+  }
+  return total;
+}
+
+function tarjetaSaldo() {
+  const base = saldoInicial();
+  if (!base) {
+    return `
+      <section class="saldo saldo-vacio">
+        <div><small>Saldo actual</small><p>Dile a la app cuánto tienes hoy y llevará tu saldo al día.</p></div>
+        <button class="btn btn-primario btn-chico" data-accion="saldo">Agregar saldo</button>
+      </section>`;
+  }
+  const v = saldoActual();
+  return `
+    <section class="saldo">
+      <div>
+        <small>Saldo actual</small>
+        <b class="${v < 0 ? 'negativo' : ''}">${v < 0 ? '−' : ''}${pesos(Math.abs(v))}</b>
+        <p>Desde ${fmtCorta.format(new Date(base.fecha))}: ${pesos(base.monto)} + lo que entró − lo que salió</p>
+      </div>
+      <button class="btn btn-suave btn-chico" data-accion="saldo">Ajustar</button>
+    </section>`;
+}
+
+async function ajustarSaldo() {
+  const base = saldoInicial();
+  const actual = base ? saldoActual() : null;
+  const promesa = dialogo({
+    titulo: base ? 'Ajustar saldo' : 'Tu saldo actual',
+    cuerpo: `
+      <p class="ayuda">Escribe cuánto dinero tienes <b>hoy</b> en tu cuenta Bancolombia.
+        Puedes verlo en la app del banco. Desde este momento la app sumará lo que entre y restará lo que salga.</p>
+      <label class="campo-monto">¿Cuánto tienes hoy?
+        <div class="monto-input"><span>$</span><input name="monto" inputmode="numeric" required placeholder="0" value="${actual != null ? Math.round(Math.max(0, actual)).toLocaleString('es-CO') : ''}"></div>
+      </label>
+      <p class="ayuda">💡 Esto <b>no</b> cuenta como ingreso en tus reportes del mes.</p>`,
+    aceptar: 'Guardar saldo',
+  });
+  const inMonto = dialogo.ultimo.querySelector('[name=monto]');
+  inMonto.addEventListener('input', () => {
+    const n = inMonto.value.replace(/\D/g, '');
+    inMonto.value = n ? Number(n).toLocaleString('es-CO') : '';
+  });
+  setTimeout(() => inMonto.focus(), 50);
+  const r = await promesa;
+  if (!r) return;
+  const monto = Number(String(r.monto).replace(/\D/g, ''));
+  const ahora = new Date(); ahora.setSeconds(0, 0); // al minuto, igual que la hora de los SMS
+  const datos = { monto, fecha: ahora.toISOString() };
+  if (base) {
+    Object.assign(base, await est.datos.actualizarMovimiento(base.id, datos));
+  } else {
+    est.movimientos.unshift(await est.datos.crearMovimiento({
+      ...datos, tipo: 'ingreso', subtipo: 'saldo_inicial', contraparte: 'Saldo inicial',
+      estado: 'clasificado', origen: 'manual', pregunta: false,
+    }));
+  }
+  aviso('Saldo guardado');
+  pintar();
+}
 const DIAS_RECORDATORIO = 3;
 const viejo = (m) => Date.now() - new Date(m.creado_en).getTime() > DIAS_RECORDATORIO * 864e5;
 
@@ -259,6 +335,7 @@ raiz.addEventListener('click', async (e) => {
     recargar: () => cargar(),
     'nueva-cat': () => nuevaCategoria(),
     'editar-cat': () => editarCategoria(Number(id)),
+    saldo: () => ajustarSaldo(),
   };
   await intentar(acciones[accion]);
 });
@@ -377,7 +454,7 @@ function selectorMes() {
       <button class="btn-icono" data-accion="mes" data-paso="1" aria-label="Mes siguiente"><svg viewBox="0 0 24 24" class="ico"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>`;
 }
-const delMes = () => est.movimientos.filter((m) => m.estado !== 'nuevo' && fechaMov(m) && mesDe(fechaMov(m)) === est.mes);
+const delMes = () => movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)) === est.mes);
 
 function vistaMovimientos() {
   let lista = delMes();
@@ -435,6 +512,7 @@ function vistaResumen() {
 
   return `
     <header class="cabecera"><h1>Resumen</h1>${selectorMes()}</header>
+    ${tarjetaSaldo()}
     <section class="kpis">
       <div class="kpi"><small>Ingresos</small><b class="monto-ingreso">${pesos(ingresos)}</b></div>
       <div class="kpi"><small>Gastos</small><b>${pesos(gastos)}</b></div>
@@ -479,7 +557,7 @@ function vistaResumen() {
 }
 
 async function exportar(formato, alcance) {
-  const lista = (alcance === 'mes' ? delMes() : est.movimientos.filter((m) => m.estado !== 'nuevo'))
+  const lista = (alcance === 'mes' ? delMes() : movReales())
     .slice().sort((a, b) => (fechaMov(a) || '').localeCompare(fechaMov(b) || ''));
   const filas = lista.map((m) => {
     const p = partesBogota(fechaMov(m));
@@ -540,6 +618,10 @@ function vistaAjustes() {
       ${grupo('trabajo', 'gasto', 'Trabajo · gastos')}
       ${grupo('trabajo', 'ingreso', 'Trabajo · ingresos')}
       ${grupo('personal', 'ingreso', 'Personal · ingresos')}
+    </section>
+    <section class="panel">
+      <h3>Saldo</h3>
+      ${tarjetaSaldo()}
     </section>
     <section class="panel">
       <h3>Lo que la app ha aprendido</h3>
