@@ -7,5 +7,5 @@
 //  están protegidos por tu inicio de sesión, y la clave secreta del
 //  buzón NO va aquí (solo vive en la base de datos y en MacroDroid).
 // ─────────────────────────────────────────────────────────────
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://fwrhbplykuhndywjmmuc.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_Rx2dPqlY-pBtr6NTiYbQWA_fqMeAJvl';
