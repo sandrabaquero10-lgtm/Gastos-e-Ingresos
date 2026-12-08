@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 import { crearDatos } from './datos.js';
 import { leerMensaje, normalizarClave, sugerir } from './lector.js';
+import { faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const raiz = $('#app');
@@ -20,6 +21,11 @@ const est = {
   movimientos: [],
   notas: {},        // notas escritas en la bandeja antes de guardar
   ambitoTarjeta: {}, // ámbito elegido en cada tarjeta de la bandeja
+  deudas: [],
+  compras: [],
+  preferencias: {},
+  deudasListas: false,
+  planCompleto: false,
 };
 
 // ── Utilidades de formato ──
@@ -288,12 +294,13 @@ const VISTAS = [
   { id: 'bandeja', nombre: 'Bandeja', icono: '<path d="M4 13h4l2 3h4l2-3h4M5.5 5h13l1.5 8v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5z"/>' },
   { id: 'movimientos', nombre: 'Movimientos', icono: '<path d="M7 6h13M7 12h13M7 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>' },
   { id: 'resumen', nombre: 'Resumen', icono: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>' },
+  { id: 'deudas', nombre: 'Deudas', icono: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>' },
   { id: 'ajustes', nombre: 'Ajustes', icono: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>' },
 ];
 
 function pintar() {
   const n = pendientes().length;
-  const contenido = { bandeja: vistaBandeja, movimientos: vistaMovimientos, resumen: vistaResumen, ajustes: vistaAjustes }[est.vista]();
+  const contenido = { bandeja: vistaBandeja, movimientos: vistaMovimientos, resumen: vistaResumen, deudas: vistaDeudas, ajustes: vistaAjustes }[est.vista]();
   raiz.innerHTML = `
     ${est.datos.modo === 'demo' ? '<div class="franja-demo">Modo demostración · datos de ejemplo</div>' : ''}
     <div class="marco">
@@ -347,6 +354,15 @@ raiz.addEventListener('click', async (e) => {
     'editar-cat': () => editarCategoria(Number(id)),
     saldo: () => ajustarSaldo(),
     interno: () => marcarInterno(id),
+    abonar: () => abonar(id, Number(b.dataset.deuda)),
+    'elegir-deuda': () => elegirDeuda(id),
+    'nueva-deuda': () => editarDeuda(null),
+    'editar-deuda': () => editarDeuda(Number(id)),
+    'nueva-compra': () => editarCompra(null, Number(id)),
+    'editar-compra': () => editarCompra(Number(id)),
+    'plan-completo': () => { est.planCompleto = !est.planCompleto; pintar(); },
+    'guardar-mensual': () => guardarMensual(),
+    'usar-sugerido': () => guardarMensual(Number(b.dataset.valor)),
   };
   await intentar(acciones[accion]);
 });
@@ -391,6 +407,7 @@ function vistaBandeja() {
     return `
       <header class="cabecera"><h1>Bandeja</h1></header>
       ${tarjetaSaldo()}
+      ${avisoPagos()}
       <div class="vacio">
         <div class="vacio-ico">✓</div>
         <h2>Todo al día</h2>
@@ -404,6 +421,7 @@ function vistaBandeja() {
       <button class="btn-icono" data-accion="recargar" aria-label="Actualizar"><svg viewBox="0 0 24 24" class="ico"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </header>
     ${tarjetaSaldo()}
+    ${avisoPagos()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
     <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>`;
 }
@@ -421,12 +439,14 @@ function tarjeta(m) {
         <button class="btn btn-primario" data-accion="editar" data-id="${m.id}">Completar datos</button>
       </article>`;
   }
-  const sug = m.subtipo === 'retiro' ? null : sugerir(m.contraparte, est.reglas);
+  const deudaSug = m.tipo === 'gasto' && m.subtipo !== 'retiro' ? sugerirDeuda(m.contraparte, deudasActivas()) : null;
+  const puedeSerAbono = m.tipo === 'gasto' && !deudaSug && deudasActivas().length && ['transferencia', 'pago', 'compra'].includes(m.subtipo);
+  const sug = m.subtipo === 'retiro' || deudaSug ? null : sugerir(m.contraparte, est.reglas);
   const sugInterno = sug && sug.categoria_id == null;
   const catSug = sug && !sugInterno && categoria(sug.categoria_id);
   const puedeSerInterno = SUBTIPOS_INTERNOS.includes(m.subtipo);
   const ambito = est.ambitoTarjeta[m.id] || catSug?.ambito || (m.tipo === 'ingreso' ? 'trabajo' : 'personal');
-  const cats = est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === ambito);
+  const cats = est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === ambito && c.especial !== 'deudas');
   const signo = m.tipo === 'ingreso' ? '+' : '−';
   const preguntaTxt = m.subtipo === 'retiro' ? '¿Para qué fue este retiro?' : '¿De qué fue?';
   return `
@@ -439,6 +459,11 @@ function tarjeta(m) {
         <h3 class="contraparte">${esc(m.contraparte)}</h3>
         <p class="monto monto-${m.tipo}">${signo}${pesos(m.monto)}</p>
       </div>
+      ${deudaSug ? `
+        <button class="sugerencia sugerencia-deuda" data-accion="abonar" data-id="${m.id}" data-deuda="${deudaSug.id}">
+          <span class="sug-check">✓</span>
+          <span><small>¿Es abono a tu deuda?</small>💳 Sí, abono a ${esc(deudaSug.nombre)}</span>
+        </button>` : ''}
       ${sugInterno ? `
         <button class="sugerencia" data-accion="interno" data-id="${m.id}">
           <span class="sug-check">✓</span>
@@ -456,6 +481,8 @@ function tarjeta(m) {
       <div class="chips">
         ${cats.map((c) => `<button class="chip ${catSug?.id === c.id ? 'chip-sug' : ''}" data-accion="clasificar" data-id="${m.id}" data-ambito="${ambito}" data-cat="${c.id}">${esc(c.icono)} ${esc(c.nombre)}</button>`).join('')}
       </div>
+      ${puedeSerAbono ? `
+        <button class="btn-interno btn-deuda" data-accion="elegir-deuda" data-id="${m.id}">💳 Es abono a una deuda</button>` : ''}
       ${puedeSerInterno && !sugInterno ? `
         <button class="btn-interno" data-accion="interno" data-id="${m.id}">🔄 Es entre mis cuentas <small>(no cuenta como ${m.tipo === 'ingreso' ? 'ingreso' : 'gasto'})</small></button>` : ''}
       <div class="tarjeta-pie">
@@ -529,7 +556,7 @@ function coincide(m, q) {
   const digitos = q.replace(/\D/g, '');
   if (digitos.length >= 3 && String(Math.round(Number(m.monto) || 0)).includes(digitos)) return true;
   const texto = sinTildes([m.contraparte, m.nota, categoria(m.categoria_id)?.nombre, m.ambito,
-    esInterno(m) ? 'entre mis cuentas' : '', m.tipo, m.subtipo].join(' '));
+    esInterno(m) ? 'entre mis cuentas' : '', m.tipo, m.subtipo, m.deuda_id ? `abono deuda ${deuda(m.deuda_id)?.nombre || ''}` : ''].join(' '));
   return sinTildes(q).trim().split(/\s+/).every((palabra) => texto.includes(palabra));
 }
 
@@ -587,7 +614,7 @@ function fila(m) {
       <span class="fila-ico ${m.ambito ? 'ico-' + m.ambito : ''}">${sinClasificar ? '•' : esc(c?.icono || '•')}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : m.deuda_id ? `💳 Abono a ${esc(deuda(m.deuda_id)?.nombre || 'una deuda')}` : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
         <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
@@ -850,6 +877,7 @@ async function exportar(formato, alcance) {
       Monto: Number(m.monto) || 0,
       'Monto con signo': (m.tipo === 'gasto' ? -1 : 1) * (Number(m.monto) || 0),
       Nota: m.nota || '',
+      Deuda: m.deuda_id ? deuda(m.deuda_id)?.nombre || '' : '',
       Origen: m.origen === 'manual' ? 'Manual' : 'SMS',
       Estado: m.estado === 'clasificado' ? 'Clasificado' : 'Por clasificar',
     };
@@ -864,7 +892,7 @@ async function exportar(formato, alcance) {
   aviso('Preparando Excel…');
   const XLSX = await import('../vendor/xlsx.mjs');
   const hoja = XLSX.utils.json_to_sheet(filas);
-  hoja['!cols'] = [12, 7, 9, 16, 24, 36, 14, 16, 30, 9, 14].map((wch) => ({ wch }));
+  hoja['!cols'] = [12, 7, 9, 16, 24, 36, 14, 16, 30, 14, 9, 14].map((wch) => ({ wch }));
   for (let i = 0; i < filas.length; i++) for (const col of ['G', 'H']) { const ref = `${col}${i + 2}`; if (hoja[ref]) hoja[ref].z = '#,##0'; }
   const libro = XLSX.utils.book_new();
   if (alcance === 'anio') {
@@ -895,6 +923,340 @@ function descargar(blob, nombre) {
   a.href = URL.createObjectURL(blob); a.download = nombre;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ── DEUDAS ──
+const catDeudas = () => est.categorias.find((c) => c.especial === 'deudas');
+const comprasDe = (d) => est.compras.filter((c) => c.deuda_id === d.id);
+const falta = (d) => faltaDe(d, movReales());
+const deudasActivas = () => est.deudas.filter((d) => falta(d) > 0);
+const deuda = (id) => est.deudas.find((d) => d.id === id);
+const fmtDiaCorto = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const diaCorto = (f) => fmtDiaCorto.format(new Date(f + 'T12:00:00Z')).replace('.', '');
+function diasHasta(f) {
+  return Math.round((Date.parse(f + 'T00:00:00Z') - Date.parse(diaDe(new Date()) + 'T00:00:00Z')) / 864e5);
+}
+function cuandoTxt(f) {
+  const n = diasHasta(f);
+  if (n < 0) return `<b class="tarde">vencido hace ${-n} ${n === -1 ? 'día' : 'días'}</b>`;
+  if (n === 0) return '<b class="tarde">vence hoy</b>';
+  if (n === 1) return '<b class="tarde">vence mañana</b>';
+  return n <= 5 ? `<b class="tarde">en ${n} días</b>` : `en ${n} días`;
+}
+const proximosPagos = () => deudasActivas().filter((d) => d.proximo_pago).sort((a, b) => a.proximo_pago.localeCompare(b.proximo_pago));
+
+// Aviso en la Bandeja cuando un pago está cerca (3 días o menos) o vencido.
+function avisoPagos() {
+  const cerca = proximosPagos().filter((d) => diasHasta(d.proximo_pago) <= 3);
+  if (!cerca.length) return '';
+  return `<button class="alerta alerta-pago" data-vista="deudas"><span>📅</span><span>${cerca.map((d) =>
+    `<span><b>${esc(d.nombre)}</b>${d.cuota ? ` · ${pesos(Math.min(d.cuota, falta(d)))}` : ''} · ${cuandoTxt(d.proximo_pago)}</span>`).join('')}</span></button>`;
+}
+
+// Cuánto te sobra en promedio al mes (últimos 3 meses completos), sin contar abonos a deudas.
+function sobraPromedio() {
+  const meses = [1, 2, 3].map((k) => desplazarMes(mesDe(new Date()), -k));
+  const movs = movReales().filter((m) => m.tipo && m.monto && !esInterno(m) && !m.deuda_id && meses.includes(mesDe(fechaMov(m))));
+  const conDatos = new Set(movs.map((m) => mesDe(fechaMov(m)))).size;
+  if (!conDatos) return null;
+  const neto = movs.reduce((s, m) => s + (m.tipo === 'ingreso' ? 1 : -1) * Number(m.monto), 0);
+  return Math.round(neto / conDatos / 1000) * 1000;
+}
+
+function vistaDeudas() {
+  if (!est.deudasListas) {
+    return `
+      <header class="cabecera"><h1>Deudas</h1></header>
+      <div class="vacio"><div class="vacio-ico">💳</div><h2>Falta un pasito</h2>
+        <p>Para usar las deudas hay que ejecutar la actualización <b>03</b> en Supabase (SQL Editor).</p>
+        <button class="btn btn-suave" data-accion="recargar">Ya la ejecuté</button></div>`;
+  }
+  const activas = deudasActivas();
+  const pagadas = est.deudas.filter((d) => falta(d) <= 0);
+  const total = activas.reduce((s, d) => s + falta(d), 0);
+  const delMesActual = movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)) === mesDe(new Date()));
+  const abonadoMes = delMesActual.filter((m) => m.deuda_id && m.tipo === 'gasto').reduce((s, m) => s + Number(m.monto), 0);
+  const ingresosMes = delMesActual.filter((m) => m.tipo === 'ingreso' && !esInterno(m)).reduce((s, m) => s + Number(m.monto), 0);
+  const proximos = proximosPagos();
+  return `
+    <header class="cabecera">
+      <div><h1>Deudas</h1><p class="sub">${activas.length ? `${activas.length} ${activas.length === 1 ? 'deuda activa' : 'deudas activas'}` : 'Sin deudas activas'}</p></div>
+      <button class="btn btn-suave btn-chico" data-accion="nueva-deuda">+ Nueva</button>
+    </header>
+    ${!est.deudas.length ? `
+      <div class="vacio"><div class="vacio-ico">💳</div><h2>Sin deudas registradas</h2>
+        <p>Agrega lo que debes (Addi, un préstamo, un amigo…) y la app te ayuda a llevar la cuenta y a salir de ellas.</p>
+        <button class="btn btn-primario" data-accion="nueva-deuda">Agregar deuda</button></div>` : `
+    <section class="kpis">
+      <div class="kpi kpi-balance kpi-deuda"><small>Debes en total</small><b>${pesos(total)}</b></div>
+      <div class="kpi"><small>Abonaste este mes</small><b>${pesos(abonadoMes)}</b></div>
+      <div class="kpi"><small>De tus ingresos del mes</small><b>${ingresosMes ? Math.round((abonadoMes / ingresosMes) * 100) + ' %' : '—'}</b></div>
+    </section>
+    ${proximos.length ? `
+      <section class="panel">
+        <h3>📅 Próximos pagos</h3>
+        <div class="proximos">${proximos.map((d) => `
+          <div class="proximo"><span>${esc(d.icono || '💳')} <b>${esc(d.nombre)}</b></span>
+            <span>${d.cuota ? pesos(Math.min(d.cuota, falta(d))) : ''}</span>
+            <small>${diaCorto(d.proximo_pago)} · ${cuandoTxt(d.proximo_pago)}</small></div>`).join('')}</div>
+      </section>` : ''}
+    <div class="lista-deudas">${activas.map(tarjetaDeuda).join('')}</div>
+    ${panelPlan(activas)}
+    ${pagadas.length ? `
+      <section class="panel">
+        <h3>🎉 Pagadas</h3>
+        <div class="lista">${pagadas.map((d) => `
+          <button class="fila" data-accion="editar-deuda" data-id="${d.id}">
+            <span class="fila-ico">${esc(d.icono || '💳')}</span>
+            <span class="fila-texto"><b>${esc(d.nombre)}</b><small>Pagada · ${abonosDe(d, movReales()).length} abonos</small></span>
+            <span class="monto-fila monto-ingreso">✓</span>
+          </button>`).join('')}</div>
+      </section>` : ''}`}`;
+}
+
+function tarjetaDeuda(d) {
+  const f = falta(d);
+  const pagado = Math.max(0, Number(d.saldo) - f);
+  const pct = d.saldo > 0 ? Math.min(100, (pagado / d.saldo) * 100) : 0;
+  const compras = comprasDe(d);
+  const vivas = compras.filter((c) => !compraTerminada(c));
+  const listas = compras.filter(compraTerminada);
+  const abonos = abonosDe(d, movReales());
+  const ultimo = abonos.sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)))[0];
+  return `
+    <article class="deuda">
+      <button class="deuda-cab" data-accion="editar-deuda" data-id="${d.id}">
+        <span class="deuda-ico">${esc(d.icono || (d.tipo === 'persona' ? '👤' : '🛍️'))}</span>
+        <span class="deuda-nombre"><b>${esc(d.nombre)}</b>
+          <small>${d.tipo === 'persona' ? 'Persona' : 'Entidad'}${d.proximo_pago ? ` · próximo pago ${diaCorto(d.proximo_pago)}` : d.tipo === 'persona' ? ' · sin fecha fija' : ''}</small></span>
+        <span class="deuda-falta"><small>Te falta</small><b>${pesos(f)}</b></span>
+      </button>
+      <div class="progreso" role="img" aria-label="Pagado ${Math.round(pct)}%"><span style="width:${pct}%"></span></div>
+      <p class="deuda-meta">Has abonado <b>${pesos(pagado)}</b> de ${pesos(d.saldo)}${d.cuota ? ` · cuota ${pesos(d.cuota)}` : ''}</p>
+      ${compras.length ? `
+        <div class="compras">
+          ${vivas.map((c) => `
+            <button class="compra" data-accion="editar-compra" data-id="${c.id}">
+              <span class="compra-nombre">${esc(c.nombre)}${c.valor ? ` <small>${pesos(c.valor)}</small>` : ''}</span>
+              <span class="compra-cuotas">${c.cuotas_pagadas} de ${c.cuotas_total} cuotas</span>
+              <span class="cuotas">${Array.from({ length: c.cuotas_total }, (_, i) => `<i class="${i < c.cuotas_pagadas ? 'llena' : ''}"></i>`).join('')}</span>
+            </button>`).join('')}
+          ${listas.map((c) => `
+            <button class="compra compra-lista" data-accion="editar-compra" data-id="${c.id}">
+              <span class="compra-nombre">${esc(c.nombre)}</span><span class="compra-cuotas">✓ Pagada</span>
+            </button>`).join('')}
+        </div>` : ''}
+      <div class="deuda-pie">
+        ${d.tipo === 'entidad' ? `<button class="enlace" data-accion="nueva-compra" data-id="${d.id}">+ Agregar compra</button>` : '<span></span>'}
+        <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
+      </div>
+    </article>`;
+}
+
+function panelPlan(activas) {
+  if (!activas.length) return '';
+  const mensual = Number(est.preferencias.mensual_deudas) || 0;
+  const sobra = sobraPromedio();
+  const hoy = diaDe(new Date());
+  // Empieza este mes si hay un pago pendiente este mes; si no, el mes siguiente.
+  const inicio = proximosPagos().some((d) => d.proximo_pago.slice(0, 7) <= hoy.slice(0, 7)) ? hoy.slice(0, 7) : sumarMes(hoy.slice(0, 8) + '01').slice(0, 7);
+  const plan = planDeudas(activas.map((d) => ({ id: d.id, nombre: d.nombre, falta: falta(d), cuota: Number(d.cuota) || 0, proximo_pago: d.proximo_pago })), mensual, inicio);
+  const meses = est.planCompleto ? plan.meses : plan.meses.slice(0, 6);
+  return `
+    <section class="panel">
+      <h3>🎯 Plan para salir de deudas</h3>
+      <label class="campo-monto">¿Cuánto puedes pagar de deudas cada mes? <small class="ayuda">(contando las cuotas)</small>
+        <div class="fila-plan">
+          <div class="monto-input"><span>$</span><input id="mensual" inputmode="numeric" placeholder="0" value="${mensual ? mensual.toLocaleString('es-CO') : ''}"></div>
+          <button class="btn btn-primario btn-chico" data-accion="guardar-mensual">Calcular</button>
+        </div>
+      </label>
+      <p class="ayuda">Tus cuotas fijas suman <b>${pesos(plan.cuotasMes)}</b> al mes.
+        ${sobra != null ? `En los últimos meses te sobraron en promedio <b>${sobra < 0 ? '−' : ''}${pesos(Math.abs(sobra))}</b> al mes${sobra > 0 && sobra !== mensual ? ` · <button class="enlace" data-accion="usar-sugerido" data-valor="${sobra}">usar este valor</button>` : ''}.` : ''}</p>
+      ${!mensual ? '<p class="ayuda">✏️ Escribe un valor para ver en qué mes terminas de pagar todo.</p>' : !plan.alcanza ? `
+        <div class="alerta">⚠️ Con ${pesos(mensual)} no alcanzas a cubrir tus cuotas fijas (${pesos(plan.cuotasMes)}). Intenta con un valor más alto.</div>` : `
+        <div class="plan-fin">${plan.fin
+          ? `🎉 Con <b>${pesos(mensual)}</b> al mes terminas de pagar todo en <b>${nombreMes(plan.fin)}</b> (${plan.meses.length} ${plan.meses.length === 1 ? 'mes' : 'meses'}).`
+          : `Con ${pesos(mensual)} al mes te tomaría más de 10 años. Intenta con un valor más alto.`}</div>
+        <div class="plan-meses">${meses.map((m) => `
+          <div class="plan-mes"><b>${nombreMes(m.mes)}</b>
+            <div>${m.pagos.map((p) => `<span class="plan-pago">${esc(p.nombre)} ${pesos(p.monto)}${p.termina ? ' 🎉' : ''}</span>`).join('')}</div></div>`).join('')}</div>
+        ${plan.meses.length > 6 ? `<button class="enlace" data-accion="plan-completo">${est.planCompleto ? 'Ver menos' : `Ver los ${plan.meses.length} meses`}</button>` : ''}
+        <p class="ayuda">Cómo se arma: primero las <b>cuotas fijas</b> (para no pagar mora). Lo que sobra va a la deuda <b>sin cuota más pequeña</b> hasta terminarla, y luego a la siguiente. 💡 Si un mes te sobra plata, adelantar las deudas con intereses (Addi, Sistecrédito…) te ahorra plata.</p>`}
+    </section>`;
+}
+
+async function guardarMensual(valor) {
+  const v = valor ?? Number(($('#mensual')?.value || '').replace(/\D/g, ''));
+  await est.datos.guardarPreferencia('mensual_deudas', v || null);
+  est.preferencias.mensual_deudas = v || null;
+  pintar();
+  document.querySelector('.plan-fin, .panel:last-of-type')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// Bandeja: "Es abono a una deuda" → ¿a cuál?
+async function elegirDeuda(movId) {
+  const opciones = deudasActivas();
+  const r = await dialogo({
+    titulo: '¿A qué deuda le abonaste?',
+    cuerpo: `<div class="opciones-deuda">${opciones.map((d, i) => `
+      <label class="opcion"><input type="radio" name="deuda" value="${d.id}" ${i ? '' : 'checked'}>
+        <span>${esc(d.icono || '💳')} <b>${esc(d.nombre)}</b> <small>te falta ${pesos(falta(d))}</small></span></label>`).join('')}</div>
+      <p class="ayuda">La app recordará este nombre para sugerírtelo la próxima vez.</p>`,
+    aceptar: 'Continuar',
+  });
+  if (r) await abonar(movId, Number(r.deuda));
+}
+
+// Marca un movimiento como abono a una deuda (y suma cuotas a sus compras).
+async function abonar(movId, deudaId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const d = deuda(deudaId);
+  const cambios = { estado: 'clasificado', ambito: 'personal', categoria_id: catDeudas()?.id ?? null, deuda_id: d.id };
+  if (est.notas[movId] !== undefined) cambios.nota = est.notas[movId].trim() || null;
+  const sumar = await preguntarCompras(m, d);
+  if (!sumar) return;
+  Object.assign(m, await est.datos.actualizarMovimiento(movId, cambios));
+  delete est.notas[movId]; delete est.ambitoTarjeta[movId];
+  await trasAbono(m, d, sumar);
+}
+
+// Si la deuda tiene compras a cuotas: ¿a cuáles se les pagó una cuota? (null = canceló)
+async function preguntarCompras(m, d) {
+  const vivas = comprasDe(d).filter((c) => !compraTerminada(c));
+  if (!vivas.length) return [];
+  {
+    const r = await dialogo({
+      titulo: `Abono a ${esc(d.nombre)}`,
+      cuerpo: `<p class="ayuda">¿A qué compras se les pagó una cuota con este abono de <b>${pesos(m.monto)}</b>?</p>
+        <div class="opciones-deuda">${vivas.map((c) => `
+          <label class="opcion"><input type="checkbox" name="c${c.id}" checked>
+            <span><b>${esc(c.nombre)}</b> <small>va en ${c.cuotas_pagadas} de ${c.cuotas_total} → quedaría en ${c.cuotas_pagadas + 1} de ${c.cuotas_total}${c.cuotas_pagadas + 1 >= c.cuotas_total ? ' 🎉' : ''}</small></span></label>`).join('')}</div>`,
+      aceptar: 'Guardar abono',
+    });
+    if (!r) return null;
+    return vivas.filter((c) => r['c' + c.id] === 'on');
+  }
+}
+
+// Lo que pasa después de registrar un abono: cuotas, próxima fecha, aprender el nombre y celebrar.
+async function trasAbono(m, d, sumar = []) {
+  const terminadas = [];
+  for (const c of sumar) {
+    Object.assign(c, await est.datos.actualizarCompra(c.id, { cuotas_pagadas: Math.min(c.cuotas_total, c.cuotas_pagadas + 1) }));
+    if (compraTerminada(c)) terminadas.push(c.nombre);
+  }
+  const cambios = {};
+  const clave = m.origen === 'sms' ? normalizarClave(m.contraparte) : '';
+  if (clave && !sugerirDeuda(m.contraparte, [d])) cambios.claves = [...(d.claves || []), clave];
+  const quedan = falta(d);
+  const sigue = siguientePago(d.proximo_pago, fechaMov(m));
+  if (quedan <= 0 || (comprasDe(d).length && comprasDe(d).every(compraTerminada))) cambios.proximo_pago = null;
+  else if (sigue !== d.proximo_pago) cambios.proximo_pago = sigue;
+  if (Object.keys(cambios).length) Object.assign(d, await est.datos.actualizarDeuda(d.id, cambios));
+  if (quedan <= 0) aviso(`🎉 ¡Terminaste de pagarle a ${d.nombre}!`);
+  else if (terminadas.length) aviso(`🎉 ¡Terminaste de pagar ${terminadas.join(' y ')}! Te faltan ${pesos(quedan)} con ${d.nombre}`);
+  else aviso(`Abono guardado · te faltan ${pesos(quedan)} con ${d.nombre}`);
+  pintar();
+}
+
+const campoPesos = (nombre, valor, extra = '') =>
+  `<div class="monto-input"><span>$</span><input name="${nombre}" inputmode="numeric" placeholder="0" ${extra} value="${valor ? Math.round(valor).toLocaleString('es-CO') : ''}"></div>`;
+const aNumero = (v) => Number(String(v || '').replace(/\D/g, '')) || 0;
+function formatearPesos(d) {
+  d.querySelectorAll('.monto-input input').forEach((i) => i.addEventListener('input', () => {
+    const n = i.value.replace(/\D/g, ''); i.value = n ? Number(n).toLocaleString('es-CO') : '';
+  }));
+}
+
+async function editarDeuda(id) {
+  const d = id ? deuda(id) : null;
+  const f = d ? falta(d) : 0;
+  const promesa = dialogo({
+    titulo: d ? 'Editar deuda' : 'Nueva deuda',
+    cuerpo: `
+      <div class="segmentado grande" id="dd-tipo">
+        <button type="button" data-v="entidad">🛍️ Entidad (Addi, banco…)</button><button type="button" data-v="persona">👤 Persona</button>
+      </div>
+      <label>Nombre<input name="nombre" required placeholder="Ej: Addi, Juan…" value="${esc(d?.nombre || '')}"></label>
+      <label class="campo-monto">¿Cuánto debes hoy?${campoPesos('falta', f, 'required')}</label>
+      ${d ? '<p class="ayuda">Si no coincide con lo que dice la app de la entidad, cámbialo aquí: desde hoy la app sigue restando tus abonos.</p>' : ''}
+      <div class="dos">
+        <label class="campo-monto">Cuota (opcional)${campoPesos('cuota', d?.cuota)}</label>
+        <label>Próximo pago<input name="proximo_pago" type="date" value="${d?.proximo_pago || ''}"></label>
+      </div>
+      <label>Cómo aparece en el SMS del banco <small class="ayuda">(opcional, separado por comas)</small>
+        <input name="claves" placeholder="Ej: ADDI" value="${esc((d?.claves || []).join(', '))}"></label>
+      <p class="ayuda">💡 Cuando llegue un pago con ese nombre, la Bandeja te preguntará si es abono a esta deuda.</p>`,
+    aceptar: d ? 'Guardar' : 'Agregar deuda',
+    peligro: d ? 'Eliminar' : null,
+  });
+  const dl = dialogo.ultimo;
+  let tipo = d?.tipo || 'entidad';
+  const pintarTipo = () => {
+    dl.querySelectorAll('#dd-tipo button').forEach((b) => b.classList.toggle('activo', b.dataset.v === tipo));
+  };
+  dl.querySelector('#dd-tipo').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { tipo = b.dataset.v; pintarTipo(); } });
+  dl._recoger = () => ({ tipo });
+  formatearPesos(dl); pintarTipo();
+  const r = await promesa;
+  if (!r) return;
+  if (r.__peligro) {
+    if (!confirm(`¿Eliminar la deuda "${d.nombre}"? Sus abonos se quedan en tus movimientos.`)) return;
+    await est.datos.borrarDeuda(d.id);
+    est.deudas = est.deudas.filter((x) => x.id !== d.id);
+    est.compras = est.compras.filter((c) => c.deuda_id !== d.id);
+    for (const m of est.movimientos) if (m.deuda_id === d.id) m.deuda_id = null;
+    aviso('Deuda eliminada'); return pintar();
+  }
+  const nueva = aNumero(r.falta);
+  const datos = {
+    nombre: r.nombre.trim(), tipo: r.tipo, icono: r.tipo === 'persona' ? '👤' : '🛍️',
+    cuota: aNumero(r.cuota) || null, proximo_pago: r.proximo_pago || null,
+    claves: r.claves.split(',').map((k) => normalizarClave(k)).filter(Boolean),
+  };
+  if (!d || nueva !== f) {
+    // Nuevo punto de partida: desde ahora se debe "nueva" y se restan los abonos que vengan.
+    const ahora = new Date(); ahora.setSeconds(0, 0);
+    Object.assign(datos, { saldo: nueva, saldo_desde: ahora.toISOString() });
+  }
+  if (!d && !datos.claves.length && datos.tipo === 'entidad') datos.claves = [normalizarClave(datos.nombre)].filter(Boolean);
+  if (!d && !datos.claves.length && datos.tipo === 'persona') datos.claves = [normalizarClave(datos.nombre).split(' ')[0]].filter(Boolean);
+  if (d) Object.assign(d, await est.datos.actualizarDeuda(d.id, datos));
+  else est.deudas.push(await est.datos.crearDeuda({ ...datos, orden: est.deudas.length + 1 }));
+  aviso(d ? 'Deuda actualizada' : 'Deuda agregada');
+  pintar();
+}
+
+async function editarCompra(id, deudaId) {
+  const c = id ? est.compras.find((x) => x.id === id) : null;
+  const d = deuda(c ? c.deuda_id : deudaId);
+  const r = await dialogo({
+    titulo: c ? `Compra en ${esc(d.nombre)}` : `Nueva compra en ${esc(d.nombre)}`,
+    cuerpo: `
+      <label>¿Qué compraste?<input name="nombre" required placeholder="Ej: Zapatos" value="${esc(c?.nombre || '')}"></label>
+      <label class="campo-monto">Valor de la compra (opcional)${campoPesos('valor', c?.valor)}</label>
+      <div class="dos">
+        <label>Número de cuotas<input name="cuotas_total" type="number" min="1" max="60" required value="${c?.cuotas_total || 1}"></label>
+        <label>Cuotas ya pagadas<input name="cuotas_pagadas" type="number" min="0" max="60" required value="${c?.cuotas_pagadas || 0}"></label>
+      </div>
+      ${c ? '' : `<p class="ayuda">💡 Recuerda sumar esta compra a lo que debes en ${esc(d.nombre)} (toca la deuda → "¿Cuánto debes hoy?").</p>`}`,
+    aceptar: c ? 'Guardar' : 'Agregar compra',
+    peligro: c ? 'Eliminar' : null,
+  });
+  if (!r) return;
+  if (r.__peligro) {
+    await est.datos.borrarCompra(c.id);
+    est.compras = est.compras.filter((x) => x.id !== c.id);
+    aviso('Compra eliminada'); return pintar();
+  }
+  const total = Math.max(1, Number(r.cuotas_total) || 1);
+  const datos = { nombre: r.nombre.trim(), valor: aNumero(r.valor) || null, cuotas_total: total,
+    cuotas_pagadas: Math.min(total, Math.max(0, Number(r.cuotas_pagadas) || 0)) };
+  if (c) Object.assign(c, await est.datos.actualizarCompra(c.id, datos));
+  else est.compras.push(await est.datos.crearCompra({ ...datos, deuda_id: d.id }));
+  aviso(c ? 'Compra actualizada' : 'Compra agregada');
+  pintar();
 }
 
 // ── AJUSTES ──
@@ -1021,6 +1383,7 @@ async function abrirEditor(m) {
   let ambito = base.ambito || sugerir(base.contraparte, est.reglas)?.ambito || (tipo === 'ingreso' ? 'trabajo' : 'personal');
   let catId = base.categoria_id || sugerir(base.contraparte, est.reglas)?.categoria_id || null;
   let interno = esInterno(base);
+  let deudaSel = base.deuda_id || null;
 
   const promesa = dialogo({
     titulo: nuevo ? 'Agregar movimiento' : m.estado === 'revisar' ? 'Completar datos' : 'Editar movimiento',
@@ -1038,6 +1401,9 @@ async function abrirEditor(m) {
         <button type="button" data-v="personal">Personal</button><button type="button" data-v="trabajo">Trabajo</button>
       </div>
       <div class="chips" id="ed-cats"></div>
+      ${est.deudas.length ? `<label id="ed-deuda-caja">💳 ¿Es abono a una deuda?<select name="deuda_id" id="ed-deuda"><option value="">No</option>${est.deudas
+        .filter((d) => falta(d) > 0 || d.id === base.deuda_id)
+        .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       <label>Nota (opcional)<input name="nota" placeholder="¿De qué fue?" value="${esc(base.nota || '')}"></label>
       ${base.texto_original ? `<details class="original-det"><summary>Mensaje original</summary><p class="texto-sms">${esc(base.texto_original)}</p></details>` : ''}`,
     aceptar: nuevo ? 'Agregar' : 'Guardar',
@@ -1048,9 +1414,13 @@ async function abrirEditor(m) {
   const pintarEd = () => {
     d.querySelectorAll('#ed-tipo button').forEach((b) => b.classList.toggle('activo', b.dataset.v === tipo));
     d.querySelectorAll('#ed-ambito button').forEach((b) => b.classList.toggle('activo', b.dataset.v === ambito));
-    d.querySelector('#ed-ambito').hidden = interno;
-    d.querySelector('#ed-cats').hidden = interno;
-    const cats = est.categorias.filter((c) => (c.activa || c.id === catId) && c.tipo === tipo && c.ambito === ambito);
+    const cajaDeuda = d.querySelector('#ed-deuda-caja');
+    if (cajaDeuda) cajaDeuda.hidden = interno || tipo !== 'gasto';
+    const esAbono = !!deudaSel && tipo === 'gasto' && !interno;
+    d.querySelector('#ed-interno').closest('label').hidden = esAbono;
+    d.querySelector('#ed-ambito').hidden = interno || esAbono;
+    d.querySelector('#ed-cats').hidden = interno || esAbono;
+    const cats = est.categorias.filter((c) => (c.activa || c.id === catId) && c.tipo === tipo && c.ambito === ambito && (c.especial !== 'deudas' || c.id === catId));
     if (!cats.some((c) => c.id === catId)) catId = null;
     d.querySelector('#ed-cats').innerHTML = cats.map((c) =>
       `<button type="button" class="chip ${c.id === catId ? 'chip-activo' : ''}" data-cat="${c.id}">${esc(c.icono)} ${esc(c.nombre)}</button>`).join('');
@@ -1064,6 +1434,7 @@ async function abrirEditor(m) {
     inMonto.value = n ? Number(n).toLocaleString('es-CO') : '';
   });
   d.querySelector('#ed-interno').addEventListener('change', (e) => { interno = e.target.checked; pintarEd(); });
+  d.querySelector('#ed-deuda')?.addEventListener('change', (e) => { deudaSel = Number(e.target.value) || null; pintarEd(); });
   d._recoger = () => ({ tipo, ambito, categoria_id: catId, interno });
   pintarEd();
   if (nuevo) setTimeout(() => inMonto.focus(), 50);
@@ -1083,6 +1454,9 @@ async function abrirEditor(m) {
     ambito: r.interno ? null : r.ambito, categoria_id: r.interno ? null : r.categoria_id, nota: r.nota.trim() || null,
     estado: r.interno || r.categoria_id ? 'clasificado' : 'por_clasificar',
   };
+  const deudaId = !r.interno && r.tipo === 'gasto' ? Number(r.deuda_id) || null : null;
+  if (est.deudasListas) datos.deuda_id = deudaId;
+  if (deudaId) Object.assign(datos, { ambito: 'personal', categoria_id: catDeudas()?.id ?? null, estado: 'clasificado' });
   if (r.interno) datos.subtipo = 'entre_cuentas';
   else if (esInterno(base)) datos.subtipo = 'transferencia';
   let guardado;
@@ -1094,7 +1468,11 @@ async function abrirEditor(m) {
     Object.assign(m, guardado);
   }
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
-  if (guardado.estado === 'clasificado' && guardado.origen === 'sms') await aprender(guardado);
+  if (deudaId && deudaId !== base.deuda_id) {
+    const dd = deuda(deudaId);
+    return trasAbono(guardado, dd, (await preguntarCompras(guardado, dd)) || []);
+  }
+  if (guardado.estado === 'clasificado' && guardado.origen === 'sms' && !deudaId) await aprender(guardado);
   aviso(nuevo ? 'Movimiento agregado' : 'Cambios guardados');
   pintar();
 }

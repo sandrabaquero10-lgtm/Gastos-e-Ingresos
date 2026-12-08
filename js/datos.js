@@ -48,7 +48,20 @@ function datosNube(sb) {
         sb.from('reglas').select('*'),
         sb.from('movimientos').select('*').order('fecha', { ascending: false, nullsFirst: true }).limit(10000),
       ]);
-      return { categorias: ok(categorias), reglas: ok(reglas), movimientos: ok(movimientos) };
+      // Deudas (si todavía no se ejecutó la actualización 03 en Supabase, siguen vacías)
+      const [deudas, compras, prefs] = await Promise.all([
+        sb.from('deudas').select('*').order('orden').order('id'),
+        sb.from('deuda_compras').select('*').order('id'),
+        sb.from('preferencias').select('*'),
+      ]);
+      const deudasListas = !deudas.error && !compras.error && !prefs.error;
+      return {
+        categorias: ok(categorias), reglas: ok(reglas), movimientos: ok(movimientos),
+        deudasListas,
+        deudas: deudasListas ? deudas.data : [],
+        compras: deudasListas ? compras.data : [],
+        preferencias: deudasListas ? Object.fromEntries(prefs.data.map((p) => [p.clave, p.valor])) : {},
+      };
     },
     async actualizarMovimiento(id, cambios) {
       return ok(await sb.from('movimientos').update(cambios).eq('id', id).select().single());
@@ -62,21 +75,29 @@ function datosNube(sb) {
     },
     async crearCategoria(c) { return ok(await sb.from('categorias').insert(c).select().single()); },
     async actualizarCategoria(id, c) { return ok(await sb.from('categorias').update(c).eq('id', id).select().single()); },
+    async crearDeuda(d) { return ok(await sb.from('deudas').insert(d).select().single()); },
+    async actualizarDeuda(id, d) { return ok(await sb.from('deudas').update(d).eq('id', id).select().single()); },
+    async borrarDeuda(id) { ok(await sb.from('deudas').delete().eq('id', id)); },
+    async crearCompra(c) { return ok(await sb.from('deuda_compras').insert(c).select().single()); },
+    async actualizarCompra(id, c) { return ok(await sb.from('deuda_compras').update(c).eq('id', id).select().single()); },
+    async borrarCompra(id) { ok(await sb.from('deuda_compras').delete().eq('id', id)); },
+    async guardarPreferencia(clave, valor) { ok(await sb.from('preferencias').upsert({ clave, valor })); },
   };
 }
 
 // ── Modo demostración: datos de ejemplo (ficticios) guardados en este navegador ──
 function datosDemo() {
-  const LLAVE = 'mis-cuentas-demo-v2';
+  const LLAVE = 'mis-cuentas-demo-v3';
   let db = JSON.parse(localStorage.getItem(LLAVE) || 'null') || semilla();
   const guardar = () => localStorage.setItem(LLAVE, JSON.stringify(db));
   const id = () => crypto.randomUUID();
+  const sig = (lista) => Math.max(0, ...lista.map((x) => x.id)) + 1;
   return {
     modo: 'demo',
     async sesion() { return sessionStorage.getItem('demo-sesion') ? { user: { email: 'demo@ejemplo.co' } } : null; },
     async entrar() { sessionStorage.setItem('demo-sesion', '1'); },
     async salir() { sessionStorage.removeItem('demo-sesion'); },
-    async cargarTodo() { return structuredClone(db); },
+    async cargarTodo() { return { ...structuredClone(db), deudasListas: true }; },
     async actualizarMovimiento(mid, cambios) {
       const m = db.movimientos.find((x) => x.id === mid);
       Object.assign(m, cambios); guardar(); return structuredClone(m);
@@ -96,6 +117,21 @@ function datosDemo() {
     async actualizarCategoria(cid, c) {
       const x = db.categorias.find((k) => k.id === cid); Object.assign(x, c); guardar(); return x;
     },
+    async crearDeuda(d) {
+      const n = { id: sig(db.deudas), claves: [], saldo: 0, saldo_desde: new Date().toISOString(), orden: 0, ...d };
+      db.deudas.push(n); guardar(); return structuredClone(n);
+    },
+    async actualizarDeuda(did, d) { const x = db.deudas.find((k) => k.id === did); Object.assign(x, d); guardar(); return structuredClone(x); },
+    async borrarDeuda(did) {
+      db.deudas = db.deudas.filter((k) => k.id !== did);
+      db.compras = db.compras.filter((k) => k.deuda_id !== did);
+      for (const m of db.movimientos) if (m.deuda_id === did) m.deuda_id = null;
+      guardar();
+    },
+    async crearCompra(c) { const n = { id: sig(db.compras), cuotas_pagadas: 0, ...c }; db.compras.push(n); guardar(); return structuredClone(n); },
+    async actualizarCompra(cid, c) { const x = db.compras.find((k) => k.id === cid); Object.assign(x, c); guardar(); return structuredClone(x); },
+    async borrarCompra(cid) { db.compras = db.compras.filter((k) => k.id !== cid); guardar(); },
+    async guardarPreferencia(clave, valor) { db.preferencias[clave] = valor; guardar(); },
   };
 }
 
@@ -105,13 +141,14 @@ function semilla() {
     ['Transporte', 'personal', 'gasto', '🚌'], ['Servicios del hogar', 'personal', 'gasto', '💡'],
     ['Celular', 'personal', 'gasto', '📱'], ['Salud', 'personal', 'gasto', '💊'],
     ['Suscripciones', 'personal', 'gasto', '🔁'], ['Entretenimiento y juegos', 'personal', 'gasto', '🎮'],
-    ['Transferencias a personas', 'personal', 'gasto', '🤝'], ['Otros', 'personal', 'gasto', '•'],
+    ['Transferencias a personas', 'personal', 'gasto', '🤝'], ['Abonos a deudas', 'personal', 'gasto', '💳'], ['Otros', 'personal', 'gasto', '•'],
     ['Equipo', 'trabajo', 'gasto', '📷'], ['Software y apps', 'trabajo', 'gasto', '💻'],
     ['Transporte de trabajo', 'trabajo', 'gasto', '🚕'], ['Publicidad', 'trabajo', 'gasto', '📣'],
     ['Impuestos y trámites', 'trabajo', 'gasto', '🧾'], ['Otros de trabajo', 'trabajo', 'gasto', '•'],
     ['Pago de cliente', 'trabajo', 'ingreso', '💼'], ['Otros ingresos de trabajo', 'trabajo', 'ingreso', '✨'],
     ['Ingresos personales', 'personal', 'ingreso', '🎁'],
-  ].map(([nombre, ambito, tipo, icono], i) => ({ id: i + 1, nombre, ambito, tipo, icono, orden: i, activa: true }));
+  ].map(([nombre, ambito, tipo, icono], i) => ({ id: i + 1, nombre, ambito, tipo, icono, orden: i, activa: true,
+    especial: nombre === 'Abonos a deudas' ? 'deudas' : null }));
   const cat = (n) => cats.find((c) => c.nombre === n);
   const regla = (clave, n) => ({ clave, ambito: cat(n).ambito, categoria_id: cat(n).id });
 
@@ -128,6 +165,7 @@ function semilla() {
     [1, `Bancolombia: ANA, transferiste $45,000.00 a la llave @3000000000 desde tu cuenta *0000 a JUAN PEREZ GOMEZ el ${f(1, '12:53')}. Dudas al 018000912345.`],
     [5, `Bancolombia: Retiraste $120,000 en nuestro corresponsal TIENDA CENTRO en MANIZALES, el ${f(5, '08:57')}. A tu lado siempre.`],
     [2, 'Bancolombia: Te informamos un movimiento por $48.000 en tu cuenta *0000. Estamos cerca.'],
+    [0, `Bancolombia: Pagaste $95,000.00 a P A CUOTAFACIL desde tu producto 0000 el ${f(0, '07:40').replace(' a las', '')}:12. ¿Dudas? Llamanos al 018000912345. Estamos cerca`],
   ].map(([dias, texto]) => {
     const r = leerMensaje(texto);
     const creado = new Date(hoy); creado.setDate(creado.getDate() - dias);
@@ -163,10 +201,28 @@ function semilla() {
         contraparte, fecha: d.toISOString(), ambito: cat(n).ambito, categoria_id: cat(n).id, pregunta: false });
     }
   }
+  // Deudas de ejemplo (ficticias)
+  const dia = (n) => { const d = new Date(hoy); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const hace = (n) => { const d = new Date(hoy); d.setDate(d.getDate() - n); return d.toISOString(); };
+  const deudas = [
+    { id: 1, nombre: 'CuotaFácil', tipo: 'entidad', icono: '🛍️', claves: ['CUOTAFACIL'], saldo: 280000, saldo_desde: hace(20), cuota: 95000, proximo_pago: dia(2), orden: 1 },
+    { id: 2, nombre: 'Crédito Tienda', tipo: 'entidad', icono: '🛍️', claves: ['CREDITIENDA'], saldo: 360000, saldo_desde: hace(20), cuota: 90000, proximo_pago: dia(12), orden: 2 },
+    { id: 3, nombre: 'Carlos', tipo: 'persona', icono: '👤', claves: ['CARLOS'], saldo: 600000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 3 },
+    { id: 4, nombre: 'Laura', tipo: 'persona', icono: '👤', claves: ['LAURA'], saldo: 400000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 4 },
+  ];
+  const compras = [
+    { id: 1, deuda_id: 1, nombre: 'Zapatos', valor: 120000, cuotas_total: 3, cuotas_pagadas: 2 },
+    { id: 2, deuda_id: 1, nombre: 'Chaqueta', valor: 90000, cuotas_total: 2, cuotas_pagadas: 0 },
+    { id: 3, deuda_id: 1, nombre: 'Audífonos', valor: 60000, cuotas_total: 4, cuotas_pagadas: 1 },
+    { id: 4, deuda_id: 2, nombre: 'Tenis', valor: 330000, cuotas_total: 4, cuotas_pagadas: 0 },
+  ];
+  const abono = { id: crypto.randomUUID(), creado_en: hace(6), origen: 'sms', estado: 'clasificado', tipo: 'gasto', subtipo: 'transferencia',
+    monto: 100000, contraparte: 'LAURA GOMEZ', fecha: hace(6), ambito: 'personal', categoria_id: cat('Abonos a deudas').id, deuda_id: 4, pregunta: true };
   return {
+    deudas, compras, preferencias: {},
     categorias: cats,
     reglas: [regla('TIENDAS ARA', 'Mercado'), regla('CAPCUT', 'Software y apps'), regla('EMPOCALDAS', 'Servicios del hogar'),
       regla('DROGUERIA', 'Salud'), regla('ESTUDIO LUZ NORTE SAS', 'Pago de cliente')],
-    movimientos: [...sms, ...clasif, ...pasados].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
+    movimientos: [...sms, ...clasif, ...pasados, abono].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
   };
 }

@@ -1,0 +1,85 @@
+// ─────────────────────────────────────────────────────────────
+//  DEUDAS · Cálculos (sin pantallas): cuánto falta, a qué deuda
+//  corresponde un pago y el plan mes a mes para salir de deudas.
+// ─────────────────────────────────────────────────────────────
+import { normalizarClave } from './lector.js';
+
+const fechaDe = (m) => m.fecha || m.creado_en;
+// Al minuto, igual que la hora de los SMS (para no dejar por fuera un pago del mismo minuto).
+const alMinuto = (iso) => { const d = new Date(iso); d.setSeconds(0, 0); return d.getTime(); };
+
+export const abonosDe = (d, movimientos) =>
+  movimientos.filter((m) => m.deuda_id === d.id && m.tipo === 'gasto' && m.monto);
+
+// Lo que falta = lo que se debía en "saldo_desde" − abonos hechos desde ese momento.
+export function faltaDe(d, movimientos) {
+  const desde = alMinuto(d.saldo_desde);
+  const pagado = abonosDe(d, movimientos)
+    .filter((m) => new Date(fechaDe(m)).getTime() >= desde)
+    .reduce((s, m) => s + Number(m.monto), 0);
+  return Math.max(0, Number(d.saldo || 0) - pagado);
+}
+
+export const compraTerminada = (c) => c.cuotas_pagadas >= c.cuotas_total;
+
+// ¿Este pago (por el nombre que trae el SMS) es de alguna deuda?
+export function sugerirDeuda(contraparte, deudas) {
+  const texto = ` ${normalizarClave(contraparte)} `;
+  if (!texto.trim()) return null;
+  let mejor = null, largo = 0;
+  for (const d of deudas) {
+    for (const k of d.claves || []) {
+      const c = normalizarClave(k);
+      if (c && texto.includes(` ${c} `) && c.length > largo) { mejor = d; largo = c.length; }
+    }
+  }
+  return mejor;
+}
+
+// "2027-01-31" + 1 mes → "2027-02-28"
+export function sumarMes(fecha, n = 1) {
+  const [a, m, d] = fecha.split('-').map(Number);
+  const ultimo = new Date(Date.UTC(a, m - 1 + n + 1, 0)).getUTCDate();
+  const x = new Date(Date.UTC(a, m - 1 + n, Math.min(d, ultimo)));
+  return x.toISOString().slice(0, 10);
+}
+
+// Después de un abono: si la fecha de pago estaba cerca (o ya pasó), pasa al mes siguiente.
+export function siguientePago(proximo, fechaAbono) {
+  if (!proximo) return null;
+  const limite = sumarMes(proximo, -1); // un mes antes de la fecha de pago
+  const dia = fechaAbono.slice(0, 10);
+  return dia > limite ? sumarMes(proximo) : proximo;
+}
+
+const mesSig = (mes) => sumarMes(mes + '-01').slice(0, 7);
+
+// Plan para salir de deudas.
+// Cada mes: primero las cuotas fijas (Addi, Sistecrédito…), para no pagar mora;
+// lo que sobra va a la deuda MÁS PEQUEÑA sin cuota (los amigos) hasta terminarla, y luego a la siguiente.
+// Si ya no quedan deudas sin cuota, lo que sobra adelanta las de cuota (y así ahorras intereses).
+// deudas: [{ id, nombre, falta, cuota, proximo_pago }]
+export function planDeudas(deudas, mensual, mesInicio) {
+  const vivas = deudas.filter((d) => d.falta > 0).map((d) => ({ ...d, resta: d.falta }));
+  const cuotasMes = vivas.filter((d) => d.cuota > 0).reduce((s, d) => s + Math.min(d.cuota, d.resta), 0);
+  if (!vivas.length) return { meses: [], fin: null, cuotasMes: 0, alcanza: true };
+  if (!(mensual > 0)) return { meses: [], fin: null, cuotasMes, alcanza: false };
+  const meses = [];
+  let mes = mesInicio;
+  for (let i = 0; i < 120 && vivas.some((d) => d.resta > 0); i++) {
+    let caja = mensual;
+    const pagos = {};
+    const pagar = (d, v) => { v = Math.min(v, d.resta, caja); if (v <= 0) return; d.resta -= v; caja -= v; pagos[d.id] = (pagos[d.id] || 0) + v; };
+    // 1) Cuotas fijas (solo si ya empezó a cobrar).
+    for (const d of vivas) if (d.cuota > 0 && (!d.proximo_pago || d.proximo_pago.slice(0, 7) <= mes)) pagar(d, d.cuota);
+    // 2) Lo que sobra: a la deuda sin cuota más pequeña primero.
+    for (const d of vivas.filter((x) => !(x.cuota > 0) && x.resta > 0).sort((a, b) => a.resta - b.resta)) pagar(d, caja);
+    // 3) Si sobra todavía: adelantar las de cuota (la más pequeña primero).
+    for (const d of vivas.filter((x) => x.cuota > 0 && x.resta > 0 && (!x.proximo_pago || x.proximo_pago.slice(0, 7) <= mes)).sort((a, b) => a.resta - b.resta)) pagar(d, caja);
+    const lista = vivas.filter((d) => pagos[d.id]).map((d) => ({ id: d.id, nombre: d.nombre, monto: pagos[d.id], termina: d.resta <= 0 }));
+    meses.push({ mes, pagos: lista, total: lista.reduce((s, p) => s + p.monto, 0) });
+    mes = mesSig(mes);
+  }
+  const pendiente = vivas.some((d) => d.resta > 0);
+  return { meses, fin: pendiente ? null : meses.at(-1)?.mes || null, cuotasMes, alcanza: mensual >= cuotasMes };
+}

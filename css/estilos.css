@@ -483,3 +483,61 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .punto { width: 14px; height: 14px; border-radius: 50%; background: var(--acento); animation: latir 1s ease-in-out infinite; }
 @keyframes latir { 50% { transform: scale(1.8); opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ── Deudas ── */
+.alerta-pago { display: flex; gap: 8px; width: 100%; text-align: left; }
+.alerta-pago > span:last-child > span { display: block; }
+.sugerencia-deuda { background: var(--acento-suave); color: var(--acento); }
+.btn-deuda { color: var(--acento); }
+.kpi-deuda b { font-size: 30px; }
+.proximos { display: grid; gap: 2px; }
+.proximo { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 8px 0; border-bottom: 1px solid var(--linea); }
+.proximo:last-child { border-bottom: 0; }
+.proximo > span:nth-child(2) { font-weight: 750; font-variant-numeric: tabular-nums; }
+.proximo small { grid-column: 1 / -1; color: var(--tinta-3); font-size: 12.5px; }
+.lista-deudas { display: grid; gap: 14px; margin-bottom: 14px; }
+.deuda { background: var(--superficie); border-radius: var(--radio); padding: 16px 18px; box-shadow: var(--sombra); display: grid; gap: 10px; }
+.deuda-cab { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; }
+.deuda-ico { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; background: var(--superficie-2); font-size: 20px; flex: none; }
+.deuda-nombre { flex: 1; min-width: 0; display: grid; }
+.deuda-nombre b { font-size: 17px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deuda-nombre small, .deuda-falta small { color: var(--tinta-3); font-size: 12.5px; }
+.deuda-falta { display: grid; text-align: right; }
+.deuda-falta b { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.progreso { height: 8px; border-radius: 99px; background: var(--superficie-2); overflow: hidden; }
+.progreso span { display: block; height: 100%; border-radius: 99px; background: var(--acento); min-width: 4px; }
+.deuda-meta { margin: 0; color: var(--tinta-2); font-size: 13px; }
+.compras { display: grid; gap: 6px; }
+.compra {
+  display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; text-align: left;
+  padding: 10px 12px; border-radius: 12px; background: var(--superficie-2);
+}
+.compra-nombre { font-weight: 650; font-size: 14px; overflow-wrap: anywhere; }
+.compra-nombre small { color: var(--tinta-3); font-weight: 500; }
+.compra-cuotas { font-size: 12.5px; color: var(--tinta-2); font-weight: 600; white-space: nowrap; }
+.cuotas { grid-column: 1 / -1; display: flex; gap: 4px; }
+.cuotas i { flex: 1; height: 6px; border-radius: 99px; background: var(--linea); }
+.cuotas i.llena { background: var(--acento); }
+.compra-lista { opacity: .65; }
+.compra-lista .compra-cuotas { color: var(--ingreso); }
+.deuda-pie { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.deuda-pie .ayuda { font-size: 12.5px; color: var(--tinta-3); }
+.fila-plan { display: flex; gap: 10px; align-items: stretch; }
+.fila-plan .monto-input { flex: 1; }
+.fila-plan .monto-input input { min-height: 52px; font-size: 22px; }
+.fila-plan .monto-input span { font-size: 20px; }
+.plan-fin { background: var(--ingreso-suave); color: var(--ingreso); padding: 12px 14px; border-radius: var(--radio-chico); font-size: 14.5px; }
+.plan-meses { display: grid; gap: 0; }
+.plan-mes { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--linea); }
+.plan-mes:last-child { border-bottom: 0; }
+.plan-mes > b { font-size: 14px; }
+.plan-mes > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-pago { font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: var(--superficie-2); border: 1px solid var(--linea); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.opciones-deuda { display: grid; gap: 8px; }
+.opcion { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 12px 14px; border: 1.5px solid var(--linea); border-radius: 14px; cursor: pointer; font-size: 15px; color: var(--tinta); font-weight: 500; }
+.opcion:has(input:checked) { border-color: var(--acento); background: var(--acento-suave); }
+.opcion input { width: 20px; min-height: 20px; height: 20px; flex: none; accent-color: var(--acento); }
+.opcion small { display: block; color: var(--tinta-3); font-size: 12.5px; }
+#dd-tipo button { font-size: 14px; }
+@media (max-width: 380px) { .nav-item { font-size: 10.5px; } }
+#dd-tipo button.activo { background: var(--superficie); color: var(--tinta); box-shadow: var(--sombra); }

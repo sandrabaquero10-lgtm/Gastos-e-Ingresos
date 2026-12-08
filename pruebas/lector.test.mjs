@@ -31,6 +31,8 @@ const casos = [
     { tipo: 'ingreso', monto: 320000, contraparte: 'CAMILA ANDREA ROJAS PEREZ' }],
   ['Bancolombia: Pagaste $56,763.00 a Empocaldas desde tu producto *2222 el 17/11/2026 13:09. ¿Dudas? Llamanos al 6045109095. Estamos cerca',
     { tipo: 'gasto', subtipo: 'pago', monto: 56763, contraparte: 'Empocaldas', fecha: '2026-11-17T13:09:00-05:00' }],
+  ['Bancolombia: Pagaste $50,000.00 a P A ADDI desde tu producto 2222 el 30/11/2026 21:06:58. ¿Dudas? Llamanos al 6045109095. Estamos cerca',
+    { tipo: 'gasto', subtipo: 'pago', monto: 50000, contraparte: 'P A ADDI', fecha: '2026-11-30T21:06:00-05:00' }],
   ['Bancolombia: Pagaste $56,704.00 a Efigas gas natu desde tu producto *2222 el 16/11/2026 06:06. ¿Dudas? Llamanos al 6045109095. Estamos cerca',
     { tipo: 'gasto', monto: 56704, contraparte: 'Efigas gas natu' }],
   ['Bancolombia: Retiraste $220,000 en nuestro corresponsal MULTIPAGAS RIOSUCIO en RIOSUCIO, el 01/12/26 a las 08:57. Si tienes dudas, hablemos: 018000931987. A tu lado siempre.',
