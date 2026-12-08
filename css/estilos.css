@@ -541,3 +541,16 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 #dd-tipo button { font-size: 14px; }
 @media (max-width: 380px) { .nav-item { font-size: 10.5px; } }
 #dd-tipo button.activo { background: var(--superficie); color: var(--tinta); box-shadow: var(--sombra); }
+.botones-cab { display: flex; gap: 8px; flex-wrap: wrap; }
+.cap-compras { display: grid; gap: 10px; }
+.cap-compra { display: grid; gap: 8px; padding: 12px; border: 1.5px solid var(--linea); border-radius: 14px; }
+.tres { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 8px; }
+.tres .monto-input input { min-height: 48px; font-size: 16px; padding-left: 26px; font-weight: 600; }
+.tres .monto-input span { font-size: 15px; left: 10px; }
+.cap-estado { font-weight: 700; color: var(--tinta); }
+.leyendo { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: rgba(18, 18, 20, .45); backdrop-filter: blur(3px); }
+.leyendo-caja { background: var(--superficie); border-radius: var(--radio); padding: 26px 28px; display: grid; justify-items: center; gap: 14px; box-shadow: var(--sombra-fuerte); max-width: 300px; text-align: center; }
+.leyendo-caja p { margin: 0; font-weight: 650; }
+.leyendo-caja small { display: block; margin-top: 4px; color: var(--tinta-3); font-weight: 500; font-size: 13px; }
+.dos .monto-input input { min-height: 52px; font-size: 22px; }
+.dos .monto-input span { font-size: 20px; }

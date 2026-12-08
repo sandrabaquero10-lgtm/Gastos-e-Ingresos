@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 import { crearDatos } from './datos.js';
 import { leerMensaje, normalizarClave, sugerir } from './lector.js';
+import { leerCaptura, juntarCapturas } from './captura.js';
 import { faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -357,6 +358,7 @@ raiz.addEventListener('click', async (e) => {
     abonar: () => abonar(id, Number(b.dataset.deuda)),
     'elegir-deuda': () => elegirDeuda(id),
     'nueva-deuda': () => editarDeuda(null),
+    captura: () => deudaDesdeCaptura(),
     'editar-deuda': () => editarDeuda(Number(id)),
     'nueva-compra': () => editarCompra(null, Number(id)),
     'editar-compra': () => editarCompra(Number(id)),
@@ -981,12 +983,16 @@ function vistaDeudas() {
   return `
     <header class="cabecera">
       <div><h1>Deudas</h1><p class="sub">${activas.length ? `${activas.length} ${activas.length === 1 ? 'deuda activa' : 'deudas activas'}` : 'Sin deudas activas'}</p></div>
-      <button class="btn btn-suave btn-chico" data-accion="nueva-deuda">+ Nueva</button>
+      <div class="botones-cab">
+        <button class="btn btn-suave btn-chico" data-accion="captura">📷 Desde captura</button>
+        <button class="btn btn-suave btn-chico" data-accion="nueva-deuda">+ Nueva</button>
+      </div>
     </header>
     ${!est.deudas.length ? `
       <div class="vacio"><div class="vacio-ico">💳</div><h2>Sin deudas registradas</h2>
         <p>Agrega lo que debes (Addi, un préstamo, un amigo…) y la app te ayuda a llevar la cuenta y a salir de ellas.</p>
-        <button class="btn btn-primario" data-accion="nueva-deuda">Agregar deuda</button></div>` : `
+        <button class="btn btn-primario" data-accion="captura">📷 Desde una captura</button>
+        <button class="btn btn-suave" data-accion="nueva-deuda">Escribirla a mano</button></div>` : `
     <section class="kpis">
       <div class="kpi kpi-balance kpi-deuda"><small>Debes en total</small><b>${pesos(total)}</b></div>
       <div class="kpi"><small>Abonaste este mes</small><b>${pesos(abonadoMes)}</b></div>
@@ -1256,6 +1262,158 @@ async function editarCompra(id, deudaId) {
   if (c) Object.assign(c, await est.datos.actualizarCompra(c.id, datos));
   else est.compras.push(await est.datos.crearCompra({ ...datos, deuda_id: d.id }));
   aviso(c ? 'Compra actualizada' : 'Compra agregada');
+  pintar();
+}
+
+// ── Deuda desde una captura de pantalla (se lee dentro del celular) ──
+function elegirImagenes() {
+  return new Promise((ok) => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
+    i.addEventListener('change', () => ok([...i.files]));
+    i.click();
+  });
+}
+
+function cargando(texto) {
+  let caja = document.getElementById('leyendo');
+  if (!texto) return caja?.remove();
+  if (!caja) {
+    caja = document.createElement('div'); caja.id = 'leyendo'; caja.className = 'leyendo';
+    caja.innerHTML = '<div class="leyendo-caja"><div class="punto"></div><p></p></div>';
+    document.body.append(caja);
+  }
+  caja.querySelector('p').innerHTML = texto;
+}
+
+async function leerImagenes(archivos) {
+  if (!window.Tesseract) await new Promise((ok, falla) => {
+    const s = document.createElement('script');
+    s.src = 'vendor/tesseract/tesseract.min.js'; s.onload = ok; s.onerror = () => falla(new Error('No se pudo cargar el lector'));
+    document.head.append(s);
+  });
+  const base = new URL('vendor/tesseract/', location.href).href;
+  const worker = await window.Tesseract.createWorker('spa', 1, {
+    workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang/', gzip: true,
+  });
+  try {
+    const textos = [];
+    for (let k = 0; k < archivos.length; k++) {
+      cargando(`Leyendo captura ${k + 1} de ${archivos.length}…<small>Todo pasa dentro de tu celular 🔒</small>`);
+      textos.push((await worker.recognize(archivos[k])).data.text);
+    }
+    return textos;
+  } finally { worker.terminate(); }
+}
+
+async function deudaDesdeCaptura() {
+  const archivos = await elegirImagenes();
+  if (!archivos.length) return;
+  let r;
+  try {
+    cargando('Preparando el lector…<small>La primera vez tarda un poquito</small>');
+    const textos = await leerImagenes(archivos);
+    r = juntarCapturas(textos.map((t) => leerCaptura(t)));
+  } finally { cargando(null); }
+  if (!r.compras.length && !r.cuota && !r.proximo_pago) {
+    return aviso('No encontré datos de una deuda en esa captura. Prueba con la pantalla del detalle.', 'error');
+  }
+  await revisarCaptura(r);
+}
+
+async function revisarCaptura(r) {
+  const nombreEnt = r.entidad || '';
+  const existente = est.deudas.find((d) => nombreEnt && normalizarClave(d.nombre) === normalizarClave(nombreEnt));
+  const comprasExistentes = (deudaId) => est.compras.filter((c) => c.deuda_id === deudaId);
+  const coincideCompra = (deudaId, nombre) => {
+    const k = normalizarClave(nombre);
+    return k && comprasExistentes(deudaId).find((c) => { const j = normalizarClave(c.nombre); return j.includes(k) || k.includes(j); });
+  };
+  const promesa = dialogo({
+    titulo: '📷 Esto encontré',
+    cuerpo: `
+      <p class="ayuda">Revisa que esté bien y corrige lo que haga falta antes de guardar.</p>
+      <label>¿A qué deuda pertenece?
+        <select name="destino" id="cap-destino">
+          <option value="nueva">➕ Deuda nueva</option>
+          ${est.deudas.filter((d) => d.tipo === 'entidad').map((d) => `<option value="${d.id}" ${existente?.id === d.id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}
+        </select></label>
+      <label id="cap-nombre">Nombre de la deuda<input name="nombre" placeholder="Ej: Addi" value="${esc(nombreEnt)}"></label>
+      <div class="dos">
+        <label class="campo-monto">Cuota${campoPesos('cuota', r.cuota)}</label>
+        <label>Próximo pago<input name="proximo_pago" type="date" value="${r.proximo_pago || ''}"></label>
+      </div>
+      ${r.compras.length ? `<h4 class="sub-grupo">Compras</h4>
+        <div class="cap-compras">${r.compras.map((c, i) => `
+          <div class="cap-compra">
+            <label class="check"><input type="checkbox" name="c${i}_usar" checked> <span class="cap-estado" data-i="${i}">Guardar esta compra</span></label>
+            <label>Nombre<input name="c${i}_nombre" value="${esc(c.nombre)}" placeholder="¿Qué compraste?"></label>
+            <div class="tres">
+              <label>Valor${campoPesos(`c${i}_valor`, c.valor)}</label>
+              <label>Cuotas<input name="c${i}_total" type="number" min="1" max="60" value="${c.cuotas_total ?? ''}" placeholder="?"></label>
+              <label>Pagadas<input name="c${i}_pagadas" type="number" min="0" max="60" value="${c.cuotas_pagadas ?? ''}" placeholder="0"></label>
+            </div>
+            <small class="ayuda">Te falta de esta compra: ${c.falta ? pesos(c.falta) : '—'}</small>
+          </div>`).join('')}</div>` : ''}
+      <label class="campo-monto">¿Cuánto debes en total en esta deuda?${campoPesos('falta', 0, 'id="cap-falta"')}</label>
+      <p class="ayuda" id="cap-ayuda-falta"></p>`,
+    aceptar: 'Guardar',
+  });
+  const dl = dialogo.ultimo;
+  formatearPesos(dl);
+  const sel = dl.querySelector('#cap-destino');
+  const nuevasFaltan = (deudaId) => r.compras.reduce((s, c, i) =>
+    s + (dl.querySelector(`[name=c${i}_usar]`).checked && !(deudaId && coincideCompra(deudaId, c.nombre)) ? c.falta || 0 : 0), 0);
+  const actualizar = () => {
+    const deudaId = sel.value === 'nueva' ? null : Number(sel.value);
+    dl.querySelector('#cap-nombre').hidden = !!deudaId;
+    r.compras.forEach((c, i) => {
+      dl.querySelector(`.cap-estado[data-i="${i}"]`).textContent = deudaId && coincideCompra(deudaId, c.nombre) ? 'Actualizar (ya la tienes)' : 'Agregar esta compra';
+    });
+    const d = deudaId ? deuda(deudaId) : null;
+    const sumaCompras = r.compras.reduce((s, c, i) => s + (dl.querySelector(`[name=c${i}_usar]`).checked ? c.falta || 0 : 0), 0);
+    // Deuda nueva: lo que falta de las compras (o el pago total). Existente: lo que ya debías + las compras nuevas.
+    const sugerido = d ? falta(d) + nuevasFaltan(deudaId) : sumaCompras || r.pago_total || 0;
+    dl.querySelector('#cap-falta').value = sugerido ? Math.round(sugerido).toLocaleString('es-CO') : '';
+    dl.querySelector('#cap-ayuda-falta').innerHTML = d
+      ? `Ya debías ${pesos(falta(d))}${nuevasFaltan(deudaId) ? ` + ${pesos(nuevasFaltan(deudaId))} de compras nuevas` : ''}. Si la app de ${esc(d.nombre)} dice otro total, cámbialo.`
+      : 'Si la app de la entidad dice otro total (con intereses), cámbialo.';
+  };
+  sel.addEventListener('change', actualizar);
+  dl.querySelectorAll('[name$=_usar]').forEach((x) => x.addEventListener('change', actualizar));
+  actualizar();
+  const f = await promesa;
+  if (!f) return;
+
+  // Guardar
+  const ahora = new Date(); ahora.setSeconds(0, 0);
+  let d = f.destino === 'nueva' ? null : deuda(Number(f.destino));
+  const datos = { cuota: aNumero(f.cuota) || d?.cuota || null, proximo_pago: f.proximo_pago || d?.proximo_pago || null };
+  const nuevoTotal = aNumero(f.falta);
+  if (!d || nuevoTotal !== falta(d)) Object.assign(datos, { saldo: nuevoTotal, saldo_desde: ahora.toISOString() });
+  if (d) Object.assign(d, await est.datos.actualizarDeuda(d.id, datos));
+  else {
+    const nombre = (f.nombre || '').trim() || 'Deuda';
+    d = await est.datos.crearDeuda({ ...datos, nombre, tipo: 'entidad', icono: '🛍️', claves: [normalizarClave(nombre)].filter(Boolean), orden: est.deudas.length + 1 });
+    est.deudas.push(d);
+  }
+  let n = 0;
+  for (let i = 0; i < r.compras.length; i++) {
+    if (f[`c${i}_usar`] !== 'on') continue;
+    const total = Math.max(1, Number(f[`c${i}_total`]) || 1);
+    const c = {
+      nombre: (f[`c${i}_nombre`] || '').trim() || 'Compra',
+      valor: aNumero(f[`c${i}_valor`]) || null,
+      cuotas_total: total,
+      cuotas_pagadas: Math.min(total, Math.max(0, Number(f[`c${i}_pagadas`]) || 0)),
+    };
+    const ya = coincideCompra(d.id, c.nombre);
+    if (ya) Object.assign(ya, await est.datos.actualizarCompra(ya.id, c));
+    else est.compras.push(await est.datos.crearCompra({ ...c, deuda_id: d.id }));
+    n++;
+  }
+  est.vista = 'deudas';
+  aviso(`Listo ✅ ${d.nombre}${n ? ` · ${n} ${n === 1 ? 'compra' : 'compras'}` : ''}`);
   pintar();
 }
 
