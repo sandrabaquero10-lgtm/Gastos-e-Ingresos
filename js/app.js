@@ -947,12 +947,20 @@ function cuandoTxt(f) {
 }
 const proximosPagos = () => deudasActivas().filter((d) => d.proximo_pago).sort((a, b) => a.proximo_pago.localeCompare(b.proximo_pago));
 
-// Aviso en la Bandeja cuando un pago está cerca (3 días o menos) o vencido.
+// Próximos pagos en la Bandeja (pantalla principal). Los de 3 días o menos (o vencidos) se resaltan.
 function avisoPagos() {
-  const cerca = proximosPagos().filter((d) => diasHasta(d.proximo_pago) <= 3);
-  if (!cerca.length) return '';
-  return `<button class="alerta alerta-pago" data-vista="deudas"><span>📅</span><span>${cerca.map((d) =>
-    `<span><b>${esc(d.nombre)}</b>${d.cuota ? ` · ${pesos(Math.min(d.cuota, falta(d)))}` : ''} · ${cuandoTxt(d.proximo_pago)}</span>`).join('')}</span></button>`;
+  const lista = proximosPagos();
+  if (!lista.length) return '';
+  const urgente = lista.some((d) => diasHasta(d.proximo_pago) <= 3);
+  return `
+    <button class="pagos-inicio ${urgente ? 'urgente' : ''}" data-vista="deudas">
+      <span class="pagos-titulo">📅 Próximos pagos <small>Ver deudas ›</small></span>
+      ${lista.map((d) => `
+        <span class="pago-inicio">
+          <span><b>${esc(d.nombre)}</b><small>${diaCorto(d.proximo_pago)} · ${cuandoTxt(d.proximo_pago)}</small></span>
+          <span class="pago-valor">${d.cuota ? pesos(Math.min(d.cuota, falta(d))) : ''}</span>
+        </span>`).join('')}
+    </button>`;
 }
 
 // Cuánto te sobra en promedio al mes (últimos 3 meses completos), sin contar abonos a deudas.

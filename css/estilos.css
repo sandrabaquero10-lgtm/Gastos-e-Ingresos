@@ -485,8 +485,6 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* ── Deudas ── */
-.alerta-pago { display: flex; gap: 8px; width: 100%; text-align: left; }
-.alerta-pago > span:last-child > span { display: block; }
 .sugerencia-deuda { background: var(--acento-suave); color: var(--acento); }
 .btn-deuda { color: var(--acento); }
 .kpi-deuda b { font-size: 30px; }
@@ -554,3 +552,11 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .leyendo-caja small { display: block; margin-top: 4px; color: var(--tinta-3); font-weight: 500; font-size: 13px; }
 .dos .monto-input input { min-height: 52px; font-size: 22px; }
 .dos .monto-input span { font-size: 20px; }
+.pagos-inicio { width: 100%; text-align: left; display: grid; gap: 2px; background: var(--superficie); border-radius: var(--radio); padding: 14px 18px; box-shadow: var(--sombra); margin-bottom: 16px; }
+.pagos-inicio.urgente { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--alerta) 55%, transparent), var(--sombra); }
+.pagos-titulo { display: flex; justify-content: space-between; align-items: baseline; font-weight: 750; font-size: 15px; margin-bottom: 4px; }
+.pagos-titulo small { color: var(--acento); font-weight: 650; font-size: 13px; }
+.pago-inicio { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--linea); }
+.pago-inicio > span:first-child { display: grid; }
+.pago-inicio small { color: var(--tinta-3); font-size: 12.5px; }
+.pago-valor { font-weight: 750; white-space: nowrap; font-variant-numeric: tabular-nums; }
