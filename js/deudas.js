@@ -83,3 +83,33 @@ export function planDeudas(deudas, mensual, mesInicio) {
   const pendiente = vivas.some((d) => d.resta > 0);
   return { meses, fin: pendiente ? null : meses.at(-1)?.mes || null, cuotasMes, alcanza: mensual >= cuotasMes };
 }
+
+// ── SERVICIOS (luz, agua, gas…): la app aprende la fecha y el valor de tus pagos ──
+const restarDias = (f, n) => new Date(Date.parse(f + 'T12:00:00Z') - n * 864e5).toISOString().slice(0, 10);
+
+// diaDe: convierte una fecha ISO al día "AAAA-MM-DD" en Colombia.
+export function estadoServicio(s, movimientos, diaDe) {
+  const pagos = movimientos
+    .filter((m) => m.tipo === 'gasto' && m.monto && m.fecha && sugerirDeuda(m.contraparte, [s]))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const ultimos = pagos.slice(0, 3);
+  const monto = ultimos.length ? Math.round(ultimos.reduce((t, m) => t + Number(m.monto), 0) / ultimos.length) : Number(s.cuota) || null;
+  const ultimo = pagos[0] ? diaDe(pagos[0].fecha) : null;
+  let proximo = s.proximo_pago || null, estimado = !!s.estimado;
+  // Si ya pagaste este mes (o no había fecha), el próximo es un mes después del último pago.
+  if (ultimo && (!proximo || ultimo >= restarDias(proximo, 20))) { proximo = sumarMes(ultimo); estimado = true; }
+  return { proximo, estimado, monto, ultimo, pagos: pagos.length };
+}
+
+// Servicios que la app encuentra en tus pagos clasificados como "Servicios del hogar" y que aún no tienes.
+export function serviciosNuevos(movimientos, servicios, catId, nombreDe, ignorados = []) {
+  const nuevos = new Map();
+  for (const m of movimientos) {
+    if (m.tipo !== 'gasto' || m.categoria_id !== catId || !m.contraparte) continue;
+    if (sugerirDeuda(m.contraparte, servicios)) continue;
+    const { nombre, clave } = nombreDe(m.contraparte);
+    if (!clave || ignorados.includes(clave) || nuevos.has(clave)) continue;
+    nuevos.set(clave, { nombre, clave });
+  }
+  return [...nuevos.values()];
+}

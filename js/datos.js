@@ -55,9 +55,11 @@ function datosNube(sb) {
         sb.from('preferencias').select('*'),
       ]);
       const deudasListas = !deudas.error && !compras.error && !prefs.error;
+      // ¿Ya se ejecutó la actualización 04 (servicios)?
+      const serviciosListos = deudasListas && !(await sb.from('deudas').select('estimado').limit(1)).error;
       return {
         categorias: ok(categorias), reglas: ok(reglas), movimientos: ok(movimientos),
-        deudasListas,
+        deudasListas, serviciosListos,
         deudas: deudasListas ? deudas.data : [],
         compras: deudasListas ? compras.data : [],
         preferencias: deudasListas ? Object.fromEntries(prefs.data.map((p) => [p.clave, p.valor])) : {},
@@ -97,7 +99,7 @@ function datosDemo() {
     async sesion() { return sessionStorage.getItem('demo-sesion') ? { user: { email: 'demo@ejemplo.co' } } : null; },
     async entrar() { sessionStorage.setItem('demo-sesion', '1'); },
     async salir() { sessionStorage.removeItem('demo-sesion'); },
-    async cargarTodo() { return { ...structuredClone(db), deudasListas: true }; },
+    async cargarTodo() { return { ...structuredClone(db), deudasListas: true, serviciosListos: true }; },
     async actualizarMovimiento(mid, cambios) {
       const m = db.movimientos.find((x) => x.id === mid);
       Object.assign(m, cambios); guardar(); return structuredClone(m);
@@ -208,6 +210,7 @@ function semilla() {
     { id: 1, nombre: 'CuotaFácil', tipo: 'entidad', icono: '🛍️', claves: ['CUOTAFACIL'], saldo: 280000, saldo_desde: hace(20), cuota: 95000, proximo_pago: dia(2), orden: 1 },
     { id: 2, nombre: 'Crédito Tienda', tipo: 'entidad', icono: '🛍️', claves: ['CREDITIENDA'], saldo: 360000, saldo_desde: hace(20), cuota: 90000, proximo_pago: dia(12), orden: 2 },
     { id: 3, nombre: 'Carlos', tipo: 'persona', icono: '👤', claves: ['CARLOS'], saldo: 600000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 3 },
+    { id: 5, nombre: 'Efigas', tipo: 'servicio', icono: '🔥', claves: ['EFIGAS'], saldo: 0, saldo_desde: hace(20), cuota: 55000, proximo_pago: dia(13), estimado: false, orden: 5 },
     { id: 4, nombre: 'Laura', tipo: 'persona', icono: '👤', claves: ['LAURA'], saldo: 400000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 4 },
   ];
   const compras = [

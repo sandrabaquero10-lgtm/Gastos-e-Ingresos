@@ -1,4 +1,4 @@
-import { faltaDe, sugerirDeuda, sumarMes, siguientePago, planDeudas } from '../js/deudas.js';
+import { faltaDe, sugerirDeuda, sumarMes, siguientePago, planDeudas, estadoServicio, serviciosNuevos } from '../js/deudas.js';
 let ok = 0, mal = 0;
 const igual = (a, b, n) => { const s = JSON.stringify(a) === JSON.stringify(b); s ? ok++ : (mal++, console.log('✗', n, '→', a, 'esperaba', b)); };
 
@@ -38,5 +38,20 @@ igual(p.meses.reduce((s, m) => s + m.total, 0), 313472 + 413748 + 1000000 + 8000
 igual(p.alcanza, true, 'alcanza');
 console.log('fin:', p.fin, p.meses.length, 'meses');
 igual(planDeudas([{ id: 1, falta: 100, cuota: 300 }], 0, '2027-01').alcanza, false, 'sin mensual');
+// Servicios
+const dia = (iso) => new Date(new Date(iso).getTime() - 5 * 36e5).toISOString().slice(0, 10);
+const gas = { id: 9, nombre: 'Efigas', tipo: 'servicio', claves: ['EFIGAS'], proximo_pago: '2026-12-21', estimado: false };
+igual(estadoServicio(gas, [], dia), { proximo: '2026-12-21', estimado: false, monto: null, ultimo: null, pagos: 0 }, 'fecha escrita, sin pagos');
+const pagosGas = [
+  { tipo: 'gasto', monto: 56704, contraparte: 'Efigas gas natu', fecha: '2026-11-16T11:06:00Z' },
+  { tipo: 'gasto', monto: 60000, contraparte: 'Efigas gas natu', fecha: '2026-10-15T11:06:00Z' },
+];
+igual(estadoServicio(gas, pagosGas, dia).proximo, '2026-12-21', 'pago viejo no mueve la fecha escrita');
+const pagoNuevo = [{ tipo: 'gasto', monto: 58000, contraparte: 'Efigas gas natu', fecha: '2026-12-19T15:00:00Z' }, ...pagosGas];
+igual(estadoServicio(gas, pagoNuevo, dia), { proximo: '2027-01-19', estimado: true, monto: 58235, ultimo: '2026-12-19', pagos: 3 }, 'pagó → mes siguiente, promedio');
+igual(estadoServicio({ ...gas, proximo_pago: null }, pagosGas, dia).proximo, '2026-12-16', 'sin fecha → último + 1 mes');
+const nombreDe = (c) => ({ nombre: c.split(' ')[0], clave: c.split(' ')[0].toUpperCase() });
+igual(serviciosNuevos([{ tipo: 'gasto', categoria_id: 4, contraparte: 'Empocaldas' }, { tipo: 'gasto', categoria_id: 4, contraparte: 'Efigas gas natu' }, { tipo: 'gasto', categoria_id: 2, contraparte: 'Tienda' }],
+  [gas], 4, nombreDe), [{ nombre: 'Empocaldas', clave: 'EMPOCALDAS' }], 'servicios nuevos');
 console.log(`${ok} bien, ${mal} mal`);
 process.exit(mal ? 1 : 0);
