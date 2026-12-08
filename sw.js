@@ -1,6 +1,6 @@
 // Service worker: permite instalar la app y abrirla aunque la señal esté mala.
 // Estrategia: primero internet (para tener siempre la última versión); si falla, la copia guardada.
-const CACHE = 'mis-cuentas-v5';
+const CACHE = 'mis-cuentas-v6';
 const ARCHIVOS = ['./', 'index.html', 'css/estilos.css', 'js/app.js', 'js/datos.js', 'js/lector.js', 'js/config.js', 'vendor/supabase.js',
   'manifest.webmanifest', 'iconos/icono.svg', 'iconos/icono-192.png'];
 

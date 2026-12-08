@@ -44,6 +44,9 @@ const pendientes = () => est.movimientos.filter((m) => m.estado === 'por_clasifi
 // El saldo inicial se guarda como un movimiento especial que NO cuenta en los reportes.
 // Saldo actual = saldo inicial + ingresos − gastos registrados después de esa fecha.
 const esSaldo = (m) => m.subtipo === 'saldo_inicial';
+// "Entre mis cuentas" (ej: pasar plata a Nequi): mueve el saldo pero NO cuenta como gasto ni ingreso.
+const esInterno = (m) => m.subtipo === 'entre_cuentas';
+const SUBTIPOS_INTERNOS = ['transferencia', 'consignacion', 'entre_cuentas'];
 const movReales = () => est.movimientos.filter((m) => !esSaldo(m) && m.estado !== 'nuevo');
 const saldoInicial = () => est.movimientos.find(esSaldo);
 function saldoActual() {
@@ -336,6 +339,7 @@ raiz.addEventListener('click', async (e) => {
     'nueva-cat': () => nuevaCategoria(),
     'editar-cat': () => editarCategoria(Number(id)),
     saldo: () => ajustarSaldo(),
+    interno: () => marcarInterno(id),
   };
   await intentar(acciones[accion]);
 });
@@ -380,7 +384,9 @@ function tarjeta(m) {
       </article>`;
   }
   const sug = m.subtipo === 'retiro' ? null : sugerir(m.contraparte, est.reglas);
-  const catSug = sug && categoria(sug.categoria_id);
+  const sugInterno = sug && sug.categoria_id == null;
+  const catSug = sug && !sugInterno && categoria(sug.categoria_id);
+  const puedeSerInterno = SUBTIPOS_INTERNOS.includes(m.subtipo);
   const ambito = est.ambitoTarjeta[m.id] || catSug?.ambito || (m.tipo === 'ingreso' ? 'trabajo' : 'personal');
   const cats = est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === ambito);
   const signo = m.tipo === 'ingreso' ? '+' : '−';
@@ -395,6 +401,11 @@ function tarjeta(m) {
         <h3 class="contraparte">${esc(m.contraparte)}</h3>
         <p class="monto monto-${m.tipo}">${signo}${pesos(m.monto)}</p>
       </div>
+      ${sugInterno ? `
+        <button class="sugerencia" data-accion="interno" data-id="${m.id}">
+          <span class="sug-check">✓</span>
+          <span><small>Sugerido</small>🔄 Entre mis cuentas</span>
+        </button>` : ''}
       ${catSug ? `
         <button class="sugerencia" data-accion="clasificar" data-id="${m.id}" data-ambito="${catSug.ambito}" data-cat="${catSug.id}">
           <span class="sug-check">✓</span>
@@ -407,6 +418,8 @@ function tarjeta(m) {
       <div class="chips">
         ${cats.map((c) => `<button class="chip ${catSug?.id === c.id ? 'chip-sug' : ''}" data-accion="clasificar" data-id="${m.id}" data-ambito="${ambito}" data-cat="${c.id}">${esc(c.icono)} ${esc(c.nombre)}</button>`).join('')}
       </div>
+      ${puedeSerInterno && !sugInterno ? `
+        <button class="btn-interno" data-accion="interno" data-id="${m.id}">🔄 Es entre mis cuentas <small>(no cuenta como ${m.tipo === 'ingreso' ? 'ingreso' : 'gasto'})</small></button>` : ''}
       <div class="tarjeta-pie">
         <button class="enlace" data-accion="original">Ver mensaje original</button>
         <button class="enlace" data-accion="editar" data-id="${m.id}">Editar</button>
@@ -427,12 +440,26 @@ async function clasificar(id, ambito, categoria_id, extra = {}) {
   pintar();
 }
 
-// La app recuerda: este comercio/persona → este ámbito y categoría.
+async function marcarInterno(id) {
+  const m = est.movimientos.find((x) => x.id === id);
+  const cambios = { estado: 'clasificado', subtipo: 'entre_cuentas', ambito: null, categoria_id: null };
+  if (est.notas[id] !== undefined) cambios.nota = est.notas[id].trim() || null;
+  Object.assign(m, await est.datos.actualizarMovimiento(id, cambios));
+  delete est.notas[id]; delete est.ambitoTarjeta[id];
+  await aprender(m);
+  aviso('Guardado como movimiento entre tus cuentas');
+  pintar();
+}
+
+// La app recuerda: este comercio/persona → este ámbito y categoría
+// (o "entre mis cuentas", que se guarda como una regla sin categoría).
 async function aprender(m) {
-  if (!m.contraparte || m.subtipo === 'retiro' || !m.categoria_id) return;
+  if (!m.contraparte || m.subtipo === 'retiro' || (!m.categoria_id && !esInterno(m))) return;
   const clave = normalizarClave(m.contraparte);
   if (!clave) return;
-  const r = await est.datos.guardarRegla({ clave, ambito: m.ambito, categoria_id: m.categoria_id });
+  const r = await est.datos.guardarRegla(esInterno(m)
+    ? { clave, ambito: 'personal', categoria_id: null }
+    : { clave, ambito: m.ambito, categoria_id: m.categoria_id });
   est.reglas = est.reglas.filter((x) => x.clave !== clave).concat(r);
 }
 
@@ -476,6 +503,17 @@ function vistaMovimientos() {
 function fila(m) {
   const c = categoria(m.categoria_id);
   const sinClasificar = m.estado !== 'clasificado';
+  if (esInterno(m)) {
+    return `
+    <button class="fila" data-accion="editar" data-id="${m.id}">
+      <span class="fila-ico">🔄</span>
+      <span class="fila-texto">
+        <b>${esc(m.contraparte || 'Sin descripción')}</b>
+        <small>Entre mis cuentas · ${fmtHora.format(new Date(fechaMov(m)))}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+      </span>
+      <span class="monto-fila monto-interno">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
+    </button>`;
+  }
   return `
     <button class="fila" data-accion="editar" data-id="${m.id}">
       <span class="fila-ico ${m.ambito ? 'ico-' + m.ambito : ''}">${sinClasificar ? '•' : esc(c?.icono || '•')}</span>
@@ -489,7 +527,7 @@ function fila(m) {
 
 // ── RESUMEN ──
 function vistaResumen() {
-  const lista = delMes().filter((m) => m.tipo && m.monto);
+  const lista = delMes().filter((m) => m.tipo && m.monto && !esInterno(m));
   const suma = (f) => lista.filter(f).reduce((s, m) => s + Number(m.monto), 0);
   const ingresos = suma((m) => m.tipo === 'ingreso');
   const gastos = suma((m) => m.tipo === 'gasto');
@@ -565,7 +603,7 @@ async function exportar(formato, alcance) {
     return {
       Fecha: `${p.year}-${p.month}-${p.day}`,
       Hora: `${p.hour}:${p.minute}`,
-      Tipo: m.tipo === 'ingreso' ? 'Ingreso' : m.tipo === 'gasto' ? 'Gasto' : '',
+      Tipo: esInterno(m) ? 'Entre mis cuentas' : m.tipo === 'ingreso' ? 'Ingreso' : m.tipo === 'gasto' ? 'Gasto' : '',
       'Personal/Trabajo': m.ambito === 'trabajo' ? 'Trabajo' : m.ambito === 'personal' ? 'Personal' : '',
       Categoría: c?.nombre || '',
       Descripción: m.contraparte || '',
@@ -723,6 +761,7 @@ async function abrirEditor(m) {
   let tipo = base.tipo || 'gasto';
   let ambito = base.ambito || sugerir(base.contraparte, est.reglas)?.ambito || (tipo === 'ingreso' ? 'trabajo' : 'personal');
   let catId = base.categoria_id || sugerir(base.contraparte, est.reglas)?.categoria_id || null;
+  let interno = esInterno(base);
 
   const promesa = dialogo({
     titulo: nuevo ? 'Agregar movimiento' : m.estado === 'revisar' ? 'Completar datos' : 'Editar movimiento',
@@ -735,6 +774,7 @@ async function abrirEditor(m) {
       </label>
       <label>Descripción<input name="contraparte" required placeholder="Ej: Pago en efectivo · Cliente Boda" value="${esc(base.contraparte || '')}"></label>
       <label>Fecha y hora<input name="fecha" type="datetime-local" required value="${aInputFecha(fechaMov(base) || new Date())}"></label>
+      <label class="check"><input type="checkbox" id="ed-interno" ${interno ? 'checked' : ''}> 🔄 Entre mis cuentas <small class="ayuda">(no cuenta como gasto ni ingreso)</small></label>
       <div class="segmentado" id="ed-ambito">
         <button type="button" data-v="personal">Personal</button><button type="button" data-v="trabajo">Trabajo</button>
       </div>
@@ -749,6 +789,8 @@ async function abrirEditor(m) {
   const pintarEd = () => {
     d.querySelectorAll('#ed-tipo button').forEach((b) => b.classList.toggle('activo', b.dataset.v === tipo));
     d.querySelectorAll('#ed-ambito button').forEach((b) => b.classList.toggle('activo', b.dataset.v === ambito));
+    d.querySelector('#ed-ambito').hidden = interno;
+    d.querySelector('#ed-cats').hidden = interno;
     const cats = est.categorias.filter((c) => (c.activa || c.id === catId) && c.tipo === tipo && c.ambito === ambito);
     if (!cats.some((c) => c.id === catId)) catId = null;
     d.querySelector('#ed-cats').innerHTML = cats.map((c) =>
@@ -762,7 +804,8 @@ async function abrirEditor(m) {
     const n = inMonto.value.replace(/\D/g, '');
     inMonto.value = n ? Number(n).toLocaleString('es-CO') : '';
   });
-  d._recoger = () => ({ tipo, ambito, categoria_id: catId });
+  d.querySelector('#ed-interno').addEventListener('change', (e) => { interno = e.target.checked; pintarEd(); });
+  d._recoger = () => ({ tipo, ambito, categoria_id: catId, interno });
   pintarEd();
   if (nuevo) setTimeout(() => inMonto.focus(), 50);
 
@@ -778,9 +821,11 @@ async function abrirEditor(m) {
   if (!monto) return aviso('Escribe un monto válido', 'error');
   const datos = {
     tipo: r.tipo, monto, contraparte: r.contraparte.trim(), fecha: deInputFecha(r.fecha),
-    ambito: r.ambito, categoria_id: r.categoria_id, nota: r.nota.trim() || null,
-    estado: r.categoria_id ? 'clasificado' : 'por_clasificar',
+    ambito: r.interno ? null : r.ambito, categoria_id: r.interno ? null : r.categoria_id, nota: r.nota.trim() || null,
+    estado: r.interno || r.categoria_id ? 'clasificado' : 'por_clasificar',
   };
+  if (r.interno) datos.subtipo = 'entre_cuentas';
+  else if (esInterno(base)) datos.subtipo = 'transferencia';
   let guardado;
   if (nuevo) {
     guardado = await est.datos.crearMovimiento({ ...datos, origen: 'manual', pregunta: false });

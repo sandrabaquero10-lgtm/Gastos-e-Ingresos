@@ -362,6 +362,16 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .monto-input input { min-height: 64px; padding-left: 40px; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .original-det summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--tinta-2); margin-bottom: 8px; }
 
+/* ── Entre mis cuentas ── */
+.btn-interno {
+  width: 100%; padding: 11px 14px; border-radius: 14px; text-align: left;
+  border: 1.5px dashed var(--linea); color: var(--tinta-2); font-weight: 650; font-size: 14px;
+}
+.btn-interno small { font-weight: 500; color: var(--tinta-3); }
+.btn-interno:hover { border-color: var(--tinta-3); }
+.monto-interno { color: var(--tinta-3); }
+[hidden] { display: none !important; }
+
 /* ── Saldo actual ── */
 .saldo {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
