@@ -1,7 +1,8 @@
 -- ═════════════════════════════════════════════════════════════
 --  MIS CUENTAS · Instalación de la base de datos (Supabase)
 --  Pega TODO este archivo en Supabase → SQL Editor → Run.
---  Antes de ejecutarlo cambia la CLAVE SECRETA (busca "CAMBIA-ESTA-CLAVE").
+--  Al terminar te muestra tu CLAVE SECRETA del buzón: guárdala, la necesitarás en MacroDroid.
+--  Puedes ejecutarlo varias veces sin problema: no borra nada y la clave se mantiene.
 -- ═════════════════════════════════════════════════════════════
 
 create extension if not exists pgcrypto;
@@ -14,8 +15,8 @@ create table if not exists config (
   duena  uuid
 );
 insert into config (id, clave)
-values (1, 'CAMBIA-ESTA-CLAVE')
-on conflict (id) do update set clave = excluded.clave;
+values (1, encode(gen_random_bytes(18), 'hex'))   -- clave aleatoria, imposible de adivinar
+on conflict (id) do nothing;
 
 -- 2) Categorías
 create table if not exists categorias (
@@ -172,4 +173,5 @@ from (values
 join categorias c on c.nombre = r.categoria
 on conflict (clave) do nothing;
 
-select 'Listo ✅ Base de datos instalada' as resultado;
+select 'Listo ✅ Base de datos instalada' as resultado,
+       (select clave from config where id = 1) as tu_clave_secreta;
