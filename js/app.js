@@ -22,6 +22,7 @@ const est = {
   movimientos: [],
   notas: {},        // notas escritas en la bandeja antes de guardar
   ambitoTarjeta: {}, // ámbito elegido en cada tarjeta de la bandeja
+  catTarjeta: {},    // categoría elegida (sin guardar todavía) en cada tarjeta
   deudas: [],
   compras: [],
   preferencias: {},
@@ -301,7 +302,8 @@ const VISTAS = [
   { id: 'ajustes', nombre: 'Ajustes', icono: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>' },
 ];
 
-function pintar() {
+function pintar(mantenerPosicion = false) {
+  const y = window.scrollY;
   const n = pendientes().length;
   const contenido = { bandeja: vistaBandeja, movimientos: vistaMovimientos, resumen: vistaResumen, deudas: vistaDeudas, ajustes: vistaAjustes }[est.vista]();
   raiz.innerHTML = `
@@ -321,7 +323,7 @@ function pintar() {
     <button class="fab" id="fab" aria-label="Agregar movimiento manual">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Agregar</span>
     </button>`;
-  window.scrollTo({ top: 0 });
+  window.scrollTo({ top: mantenerPosicion ? y : 0 });
 }
 
 raiz.addEventListener('click', async (e) => {
@@ -331,7 +333,13 @@ raiz.addEventListener('click', async (e) => {
   if (b.id === 'fab') return abrirEditor(null);
   const { accion, id } = b.dataset;
   const acciones = {
-    ambito: () => { est.ambitoTarjeta[id] = b.dataset.valor; pintar(); },
+    ambito: () => { est.ambitoTarjeta[id] = b.dataset.valor; delete est.catTarjeta[id]; pintar(true); },
+    'elegir-cat': () => { est.catTarjeta[id] = Number(b.dataset.cat); pintar(true); },
+    'guardar-tarjeta': () => {
+      const cat = est.catTarjeta[id] || Number(b.dataset.sug) || null;
+      if (!cat) return aviso('Primero escoge una categoría 👆', 'error');
+      return clasificar(id, categoria(cat)?.ambito || b.dataset.ambito, cat);
+    },
     clasificar: () => clasificar(id, b.dataset.ambito, Number(b.dataset.cat)),
     editar: () => abrirEditor(est.movimientos.find((m) => m.id === id)),
     original: () => b.closest('.tarjeta').classList.toggle('ver-original'),
@@ -485,8 +493,13 @@ function tarjeta(m) {
         ${['personal', 'trabajo'].map((a) => `<button class="seg ${a === ambito ? 'activo' : ''} seg-${a}" data-accion="ambito" data-id="${m.id}" data-valor="${a}">${a === 'trabajo' ? 'Trabajo' : 'Personal'}</button>`).join('')}
       </div>
       <div class="chips">
-        ${cats.map((c) => `<button class="chip ${catSug?.id === c.id ? 'chip-sug' : ''}" data-accion="clasificar" data-id="${m.id}" data-ambito="${ambito}" data-cat="${c.id}">${esc(c.icono)} ${esc(c.nombre)}</button>`).join('')}
+        ${cats.map((c) => `<button class="chip ${est.catTarjeta[m.id] === c.id ? 'chip-activo' : catSug?.id === c.id && !est.catTarjeta[m.id] ? 'chip-sug' : ''}" data-accion="elegir-cat" data-id="${m.id}" data-cat="${c.id}">${esc(c.icono)} ${esc(c.nombre)}</button>`).join('')}
       </div>
+      ${(() => {
+        const elegida = categoria(est.catTarjeta[m.id]) || (catSug && catSug.ambito === ambito ? catSug : null);
+        return `<button class="btn ${elegida ? 'btn-primario' : 'btn-suave'} btn-ancho" data-accion="guardar-tarjeta" data-id="${m.id}" data-ambito="${ambito}" data-sug="${catSug && catSug.ambito === ambito ? catSug.id : ''}">
+          ${elegida ? `Guardar · ${esc(elegida.icono)} ${esc(elegida.nombre)}` : 'Escoge una categoría para guardar'}</button>`;
+      })()}
       ${puedeSerAbono ? `
         <button class="btn-interno btn-deuda" data-accion="elegir-deuda" data-id="${m.id}">💳 Es abono a una deuda</button>` : ''}
       ${puedeSerInterno && !sugInterno ? `
@@ -504,12 +517,12 @@ async function clasificar(id, ambito, categoria_id, extra = {}) {
   const cambios = { estado: 'clasificado', ambito, categoria_id, ...extra };
   if (est.notas[id] !== undefined) cambios.nota = est.notas[id].trim() || null;
   Object.assign(m, await est.datos.actualizarMovimiento(id, cambios));
-  delete est.notas[id]; delete est.ambitoTarjeta[id];
+  delete est.notas[id]; delete est.ambitoTarjeta[id]; delete est.catTarjeta[id];
   await aprender(m);
   const c = categoria(categoria_id);
   await sincronizarServicios().catch((e) => console.error(e));
   aviso(`Guardado en ${c ? c.nombre : 'la categoría'}`);
-  pintar();
+  pintar(true);
 }
 
 async function marcarInterno(id) {
@@ -520,7 +533,7 @@ async function marcarInterno(id) {
   delete est.notas[id]; delete est.ambitoTarjeta[id];
   await aprender(m);
   aviso('Guardado como movimiento entre tus cuentas');
-  pintar();
+  pintar(true);
 }
 
 // La app recuerda: este comercio/persona → este ámbito y categoría
