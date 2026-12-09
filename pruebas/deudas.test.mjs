@@ -1,4 +1,4 @@
-import { faltaDe, sugerirDeuda, sumarMes, siguientePago, planDeudas, estadoServicio, serviciosNuevos } from '../js/deudas.js';
+import { teDebe, faltaDe, sugerirDeuda, sumarMes, siguientePago, planDeudas, estadoServicio, serviciosNuevos } from '../js/deudas.js';
 let ok = 0, mal = 0;
 const igual = (a, b, n) => { const s = JSON.stringify(a) === JSON.stringify(b); s ? ok++ : (mal++, console.log('✗', n, '→', a, 'esperaba', b)); };
 
@@ -53,5 +53,20 @@ igual(estadoServicio({ ...gas, proximo_pago: null }, pagosGas, dia).proximo, '20
 const nombreDe = (c) => ({ nombre: c.split(' ')[0], clave: c.split(' ')[0].toUpperCase() });
 igual(serviciosNuevos([{ tipo: 'gasto', categoria_id: 4, contraparte: 'Empocaldas' }, { tipo: 'gasto', categoria_id: 4, contraparte: 'Efigas gas natu' }, { tipo: 'gasto', categoria_id: 2, contraparte: 'Tienda' }],
   [gas], 4, nombreDe), [{ nombre: 'Empocaldas', clave: 'EMPOCALDAS' }], 'servicios nuevos');
+
+// ── Te deben ──
+{
+  const daniel = { id: 9, saldo: 0, saldo_desde: '2026-12-09T15:00:00Z', cuota: 7000, proximo_pago: '2027-01-05' };
+  const pago = (f, monto) => ({ deuda_id: 9, tipo: 'ingreso', monto, fecha: f });
+  igual(teDebe(daniel, [], '2026-12-20'), { debe: 0, cobros: 0, pagado: 0, proximo: '2027-01-05' }, 'al día');
+  igual(teDebe(daniel, [], '2027-01-05').debe, 7000, 'se suma el mes el día del cobro');
+  igual(teDebe(daniel, [], '2027-03-10'), { debe: 21000, cobros: 3, pagado: 0, proximo: '2027-04-05' }, 'tres meses');
+  igual(teDebe(daniel, [pago('2027-03-10T12:00:00Z', 14000)], '2027-03-10').debe, 7000, 'pagó dos meses');
+  igual(teDebe(daniel, [pago('2026-12-09T12:00:00Z', 14000)], '2026-12-20').debe, 0, 'pago anterior a la base no cuenta');
+  igual(teDebe(daniel, [pago('2027-01-06T12:00:00Z', 21000)], '2027-01-10').debe, -14000, 'adelantó');
+  const prestamo = { id: 9, saldo: 50000, saldo_desde: '2026-12-01T00:00:00Z', cuota: null, proximo_pago: null };
+  igual(teDebe(prestamo, [pago('2026-12-05T12:00:00Z', 20000), { deuda_id: 9, tipo: 'gasto', monto: 999, fecha: '2026-12-06' }], '2026-12-20'),
+    { debe: 30000, cobros: 0, pagado: 20000, proximo: null }, 'préstamo sin cuota');
+}
 console.log(`${ok} bien, ${mal} mal`);
 process.exit(mal ? 1 : 0);

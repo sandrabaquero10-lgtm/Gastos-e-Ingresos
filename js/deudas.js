@@ -20,6 +20,27 @@ export function faltaDe(d, movimientos) {
   return Math.max(0, Number(d.saldo || 0) - pagado);
 }
 
+// ── TE DEBEN ──
+// Pagos que te hizo una persona que te debe (ingresos unidos a ella).
+export const pagosRecibidos = (d, movimientos) =>
+  movimientos.filter((m) => m.deuda_id === d.id && m.tipo === 'ingreso' && m.monto);
+
+// Cuánto te debe hoy una persona:
+//   lo que te debía en "saldo_desde"
+// + la cuota de cada mes que ya se cumplió (desde proximo_pago, que es el primer cobro)
+// − lo que te ha pagado desde "saldo_desde".
+// Si es negativo, te pagó por adelantado.
+export function teDebe(d, movimientos, hoy) {
+  let cobros = 0;
+  if (d.cuota && d.proximo_pago) while (cobros < 600 && sumarMes(d.proximo_pago, cobros) <= hoy) cobros++;
+  const desde = alMinuto(d.saldo_desde);
+  const pagado = pagosRecibidos(d, movimientos)
+    .filter((m) => new Date(fechaDe(m)).getTime() >= desde)
+    .reduce((s, m) => s + Number(m.monto), 0);
+  const debe = Number(d.saldo || 0) + cobros * Number(d.cuota || 0) - pagado;
+  return { debe, cobros, pagado, proximo: d.cuota && d.proximo_pago ? sumarMes(d.proximo_pago, cobros) : null };
+}
+
 export const compraTerminada = (c) => c.cuotas_pagadas >= c.cuotas_total;
 
 // ¿Este pago (por el nombre que trae el SMS) es de alguna deuda?

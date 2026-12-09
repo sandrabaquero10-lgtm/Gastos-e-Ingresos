@@ -89,7 +89,7 @@ function datosNube(sb) {
 
 // ── Modo demostración: datos de ejemplo (ficticios) guardados en este navegador ──
 function datosDemo() {
-  const LLAVE = 'mis-cuentas-demo-v4';
+  const LLAVE = 'mis-cuentas-demo-v5';
   let db = JSON.parse(localStorage.getItem(LLAVE) || 'null') || semilla();
   const guardar = () => localStorage.setItem(LLAVE, JSON.stringify(db));
   const id = () => crypto.randomUUID();
@@ -148,9 +148,9 @@ function semilla() {
     ['Transporte de trabajo', 'trabajo', 'gasto', '🚕'], ['Publicidad', 'trabajo', 'gasto', '📣'],
     ['Impuestos y trámites', 'trabajo', 'gasto', '🧾'], ['Otros de trabajo', 'trabajo', 'gasto', '•'],
     ['Pago de cliente', 'trabajo', 'ingreso', '💼'], ['Otros ingresos de trabajo', 'trabajo', 'ingreso', '✨'],
-    ['Ingresos personales', 'personal', 'ingreso', '🎁'],
+    ['Regalos y otros ingresos', 'personal', 'ingreso', '🎁'], ['Me pagaron lo que me deben', 'personal', 'ingreso', '🤝'],
   ].map(([nombre, ambito, tipo, icono], i) => ({ id: i + 1, nombre, ambito, tipo, icono, orden: i, activa: true,
-    especial: nombre === 'Abonos a deudas' ? 'deudas' : null }));
+    especial: nombre === 'Abonos a deudas' ? 'deudas' : nombre === 'Me pagaron lo que me deben' ? 'cobros' : null }));
   const cat = (n) => cats.find((c) => c.nombre === n);
   const regla = (clave, n) => ({ clave, ambito: cat(n).ambito, categoria_id: cat(n).id });
 
@@ -165,6 +165,7 @@ function semilla() {
     [0, `Bancolombia: ANA, recibiste una transferencia de ESTUDIO LUZ NORTE SAS por $850,000.00 en tu cuenta *0000 conectada a la llave 3000000000 el ${f(0, '05:12')}. Dudas al 018000912345.`],
     [1, `Bancolombia: Compraste $29.900,00 en CapCut con tu T.Deb *0000, el ${f(1, '00:03')}. Estamos cerca.`],
     [1, `Bancolombia: ANA, transferiste $45,000.00 a la llave @3000000000 desde tu cuenta *0000 a JUAN PEREZ GOMEZ el ${f(1, '12:53')}. Dudas al 018000912345.`],
+    [0, `Bancolombia: ANA, recibiste una transferencia de PEDRO RAMIREZ por $21,000.00 en tu cuenta *0000 conectada a la llave 3000000000 el ${f(0, '08:30')}. Dudas al 018000912345.`],
     [5, `Bancolombia: Retiraste $120,000 en nuestro corresponsal TIENDA CENTRO en MANIZALES, el ${f(5, '08:57')}. A tu lado siempre.`],
     [2, 'Bancolombia: Te informamos un movimiento por $48.000 en tu cuenta *0000. Estamos cerca.'],
     [0, `Bancolombia: Pagaste $95,000.00 a P A CUOTAFACIL desde tu producto 0000 el ${f(0, '07:40').replace(' a las', '')}:12. ¿Dudas? Llamanos al 018000912345. Estamos cerca`],
@@ -213,6 +214,7 @@ function semilla() {
     { id: 2, nombre: 'Crédito Tienda', tipo: 'entidad', icono: '🛍️', claves: ['CREDITIENDA'], saldo: 360000, saldo_desde: hace(20), cuota: 90000, proximo_pago: dia(12), orden: 2 },
     { id: 3, nombre: 'Carlos', tipo: 'persona', icono: '👤', claves: ['CARLOS'], saldo: 600000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 3 },
     { id: 5, nombre: 'Efigas', tipo: 'servicio', icono: '🔥', claves: ['EFIGAS'], saldo: 0, saldo_desde: hace(20), cuota: 55000, proximo_pago: dia(13), estimado: false, orden: 5 },
+    { id: 6, nombre: 'Pedro', tipo: 'me_deben', icono: '🤝', claves: ['PEDRO'], saldo: 14000, saldo_desde: hace(40), cuota: 7000, proximo_pago: dia(-25), orden: 200 },
     { id: 4, nombre: 'Laura', tipo: 'persona', icono: '👤', claves: ['LAURA'], saldo: 400000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 4 },
   ];
   const compras = [

@@ -7,7 +7,7 @@ import { mesAnterior, compararMeses, detectarSuscripciones, sugerirPresupuestos 
 import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
-import { faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
+import { teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const raiz = $('#app');
@@ -373,6 +373,10 @@ raiz.addEventListener('click', async (e) => {
     interno: () => marcarInterno(id),
     abonar: () => abonar(id, Number(b.dataset.deuda)),
     'elegir-deuda': () => elegirDeuda(id),
+    'elegir-cobro': () => elegirCobro(id),
+    cobrar: () => cobrar(id, Number(b.dataset.deuda)),
+    'nuevo-me-deben': () => editarMeDeben(null),
+    'editar-me-deben': () => editarMeDeben(Number(id)),
     'nueva-deuda': () => editarDeuda(null),
     'nuevo-servicio': () => editarServicio(null),
     'editar-servicio': () => editarServicio(Number(id)),
@@ -475,12 +479,14 @@ function tarjeta(m) {
   }
   const deudaSug = m.tipo === 'gasto' && m.subtipo !== 'retiro' ? sugerirDeuda(m.contraparte, deudasActivas()) : null;
   const puedeSerAbono = m.tipo === 'gasto' && !deudaSug && deudasActivas().length && ['transferencia', 'pago', 'compra'].includes(m.subtipo);
-  const sug = m.subtipo === 'retiro' || deudaSug ? null : sugerir(m.contraparte, est.reglas);
+  const cobroSug = m.tipo === 'ingreso' && catCobros() ? sugerirDeuda(m.contraparte, meDeben()) : null;
+  const puedeSerCobro = m.tipo === 'ingreso' && catCobros() && !cobroSug;
+  const sug = m.subtipo === 'retiro' || deudaSug || cobroSug ? null : sugerir(m.contraparte, est.reglas);
   const sugInterno = sug && sug.categoria_id == null;
   const catSug = sug && !sugInterno && categoria(sug.categoria_id);
   const puedeSerInterno = SUBTIPOS_INTERNOS.includes(m.subtipo);
   const ambito = est.ambitoTarjeta[m.id] || catSug?.ambito || (m.tipo === 'ingreso' ? 'trabajo' : 'personal');
-  const cats = est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === ambito && c.especial !== 'deudas');
+  const cats = est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === ambito && !c.especial);
   const signo = m.tipo === 'ingreso' ? '+' : '−';
   const preguntaTxt = m.subtipo === 'retiro' ? '¿Para qué fue este retiro?' : '¿De qué fue?';
   return `
@@ -497,6 +503,11 @@ function tarjeta(m) {
         <button class="sugerencia sugerencia-deuda" data-accion="abonar" data-id="${m.id}" data-deuda="${deudaSug.id}">
           <span class="sug-check">✓</span>
           <span><small>¿Es abono a tu deuda?</small>💳 Sí, abono a ${esc(deudaSug.nombre)}</span>
+        </button>` : ''}
+      ${cobroSug ? `
+        <button class="sugerencia sugerencia-deuda" data-accion="cobrar" data-id="${m.id}" data-deuda="${cobroSug.id}">
+          <span class="sug-check">✓</span>
+          <span><small>¿Es un pago de lo que te debe?</small>🤝 Sí, me pagó ${esc(cobroSug.nombre)}</span>
         </button>` : ''}
       ${sugInterno ? `
         <button class="sugerencia" data-accion="interno" data-id="${m.id}">
@@ -522,6 +533,8 @@ function tarjeta(m) {
       })()}
       ${puedeSerAbono ? `
         <button class="btn-interno btn-deuda" data-accion="elegir-deuda" data-id="${m.id}">💳 Es abono a una deuda</button>` : ''}
+      ${puedeSerCobro ? `
+        <button class="btn-interno btn-deuda" data-accion="elegir-cobro" data-id="${m.id}">🤝 Me pagó alguien que me debe</button>` : ''}
       ${puedeSerInterno && !sugInterno ? `
         <button class="btn-interno" data-accion="interno" data-id="${m.id}">🔄 Es entre mis cuentas <small>(no cuenta como ${m.tipo === 'ingreso' ? 'ingreso' : 'gasto'})</small></button>` : ''}
       <div class="tarjeta-pie">
@@ -596,7 +609,7 @@ function coincide(m, q) {
   const digitos = q.replace(/\D/g, '');
   if (digitos.length >= 3 && String(Math.round(Number(m.monto) || 0)).includes(digitos)) return true;
   const texto = sinTildes([m.contraparte, m.nota, categoria(m.categoria_id)?.nombre, m.ambito,
-    esInterno(m) ? 'entre mis cuentas' : '', m.tipo, m.subtipo, m.deuda_id ? `abono deuda ${deuda(m.deuda_id)?.nombre || ''}` : ''].join(' '));
+    esInterno(m) ? 'entre mis cuentas' : '', m.tipo, m.subtipo, m.deuda_id ? `abono deuda pago me debe ${deuda(m.deuda_id)?.nombre || ''}` : ''].join(' '));
   return sinTildes(q).trim().split(/\s+/).every((palabra) => texto.includes(palabra));
 }
 
@@ -654,7 +667,7 @@ function fila(m) {
       <span class="fila-ico ${m.ambito ? 'ico-' + m.ambito : ''}">${sinClasificar ? '•' : esc(c?.icono || '•')}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : m.deuda_id ? `💳 Abono a ${esc(deuda(m.deuda_id)?.nombre || 'una deuda')}` : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : m.deuda_id ? (m.tipo === 'ingreso' ? `🤝 Pago de ${esc(deuda(m.deuda_id)?.nombre || 'alguien que te debe')}` : `💳 Abono a ${esc(deuda(m.deuda_id)?.nombre || 'una deuda')}`) : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
         <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
@@ -1163,7 +1176,7 @@ const catDeudas = () => est.categorias.find((c) => c.especial === 'deudas');
 const comprasDe = (d) => est.compras.filter((c) => c.deuda_id === d.id);
 const falta = (d) => faltaDe(d, movReales());
 const servicios = () => est.deudas.filter((d) => d.tipo === 'servicio');
-const soloDeudas = () => est.deudas.filter((d) => d.tipo !== 'servicio');
+const soloDeudas = () => est.deudas.filter((d) => d.tipo !== 'servicio' && d.tipo !== 'me_deben');
 const deudasActivas = () => soloDeudas().filter((d) => falta(d) > 0);
 const deuda = (id) => est.deudas.find((d) => d.id === id);
 const fmtDiaCorto = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -1266,7 +1279,153 @@ function vistaDeudas() {
             <span class="monto-fila monto-ingreso">✓</span>
           </button>`).join('')}</div>
       </section>` : ''}`}
+    ${panelTeDeben()}
     ${panelServicios()}`;
+}
+
+// ── TE DEBEN ──
+const catCobros = () => est.categorias.find((c) => c.especial === 'cobros');
+const meDeben = () => est.deudas.filter((d) => d.tipo === 'me_deben');
+const debeHoy = (d) => teDebe(d, movReales(), diaDe(new Date()));
+
+function estadoCobro(d) {
+  const e = debeHoy(d);
+  if (e.debe < 0) return `<span class="monto-fila monto-ingreso"><small>adelantó</small> ${pesos(-e.debe)}</span>`;
+  if (e.debe === 0) return '<span class="monto-fila monto-ingreso">✓ al día</span>';
+  return `<span class="monto-fila">${pesos(e.debe)}</span>`;
+}
+function detalleCobro(d) {
+  const e = debeHoy(d);
+  const partes = [];
+  if (d.cuota) partes.push(`${pesos(d.cuota)} cada mes`);
+  if (e.proximo) partes.push(`próximo ${diaCorto(e.proximo)}`);
+  if (d.cuota && e.debe >= d.cuota) {
+    const meses = Math.round(e.debe / d.cuota);
+    partes.push(`<b class="tarde">debe ${meses} ${meses === 1 ? 'mes' : 'meses'}</b>`);
+  }
+  if (!partes.length) partes.push(e.debe > 0 ? 'Sin fecha fija' : 'Ya te pagó todo 🎉');
+  return partes.join(' · ');
+}
+
+function panelTeDeben() {
+  if (!catCobros()) {
+    return `<section class="panel"><h3>🤝 Te deben</h3>
+      <p class="ayuda">Para llevar la cuenta de lo que te deben, ejecuta la actualización <b>05</b> en Supabase (SQL Editor).</p>
+      <button class="btn btn-suave btn-chico" data-accion="recargar">Ya la ejecuté</button></section>`;
+  }
+  const lista = meDeben();
+  const total = lista.reduce((s, d) => s + Math.max(0, debeHoy(d).debe), 0);
+  return `
+    <section class="panel">
+      <div class="panel-titulo"><h3>🤝 Te deben</h3><button class="btn btn-suave btn-chico" data-accion="nuevo-me-deben">+ Persona</button></div>
+      ${!lista.length ? `<p class="ayuda">Agrega a las personas que te deben plata. Si alguien te paga una cuota cada mes (ej: ${pesos(7000)}), la app le va sumando cada mes lo que te debe y le resta lo que te paga.</p>` : `
+      <p class="ayuda">En total te deben <b>${pesos(total)}</b>.</p>
+      <div class="lista">${lista.map((d) => `
+        <button class="fila" data-accion="editar-me-deben" data-id="${d.id}">
+          <span class="fila-ico">${esc(d.icono || '🤝')}</span>
+          <span class="fila-texto"><b>${esc(d.nombre)}</b><small>${detalleCobro(d)}</small></span>
+          ${estadoCobro(d)}
+        </button>`).join('')}</div>
+      <p class="ayuda">💡 Cuando te llegue la plata, en la Bandeja toca <b>"🤝 Me pagó alguien que me debe"</b> y se descuenta sola.</p>`}
+    </section>`;
+}
+
+// Crear / editar a alguien que te debe. Devuelve la persona (o null si se canceló).
+async function editarMeDeben(id, pre = {}) {
+  const d = id ? deuda(id) : null;
+  const hoy = diaDe(new Date());
+  const e = d ? debeHoy(d) : null;
+  const pagos = d ? pagosRecibidos(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a))) : [];
+  const promesa = dialogo({
+    titulo: d ? esc(d.nombre) : 'Alguien que te debe',
+    cuerpo: `
+      <label>Nombre<input name="nombre" required placeholder="Ej: Daniel" value="${esc(d?.nombre || pre.nombre || '')}"></label>
+      <label class="campo-monto">¿Cuánto te debe hoy?${campoPesos('debe', e ? Math.max(0, e.debe) : 0)}</label>
+      <p class="ayuda">${pre.despuesDe ? `Escribe lo que te debe <b>después</b> de este pago de ${pesos(pre.despuesDe)}. ` : ''}Sin contar el próximo pago (ese la app lo suma sola cuando llegue la fecha).</p>
+      <div class="dos">
+        <label class="campo-monto">¿Te paga cada mes? <small class="ayuda">(opcional)</small>${campoPesos('cuota', d?.cuota)}</label>
+        <label>Próximo pago<input name="proximo_pago" type="date" value="${e?.proximo || ''}"></label>
+      </div>
+      <p class="ayuda">💡 Si pones cuánto te paga cada mes, el día del pago la app le suma esa cuota a lo que te debe. Si te paga dos meses juntos, se restan los dos.</p>
+      <label>Cómo aparece en el SMS del banco <small class="ayuda">(opcional, separado por comas)</small>
+        <input name="claves" placeholder="Ej: DANIEL" value="${esc((d?.claves || []).join(', '))}"></label>
+      ${pagos.length ? `<details class="original-det" open><summary>Pagos que te ha hecho (${pagos.length})</summary>
+        <ul class="cambios">${pagos.slice(0, 12).map((m) => `<li><span>${diaCorto(diaDe(fechaMov(m)))}</span><b class="monto-ingreso">+${pesos(m.monto)}</b></li>`).join('')}</ul></details>` : ''}`,
+    aceptar: d ? 'Guardar' : 'Agregar',
+    peligro: d ? 'Eliminar' : null,
+  });
+  formatearPesos(dialogo.ultimo);
+  const r = await promesa;
+  if (!r) return null;
+  if (r.__peligro) {
+    if (!confirm(`¿Eliminar a "${d.nombre}"? Sus pagos se quedan en tus movimientos.`)) return null;
+    await est.datos.borrarDeuda(d.id);
+    est.deudas = est.deudas.filter((x) => x.id !== d.id);
+    for (const m of est.movimientos) if (m.deuda_id === d.id) m.deuda_id = null;
+    aviso('Eliminado'); pintar(); return null;
+  }
+  const debe = aNumero(r.debe), cuota = aNumero(r.cuota) || null;
+  let proximo = r.proximo_pago || null;
+  if (cuota && !proximo) proximo = sumarMes(hoy);
+  if (!cuota) proximo = null;
+  const claves = r.claves.split(',').map((k) => normalizarClave(k)).filter(Boolean);
+  const datos = { nombre: r.nombre.trim(), tipo: 'me_deben', icono: '🤝',
+    claves: claves.length ? claves : [normalizarClave(r.nombre).split(' ')[0]].filter(Boolean) };
+  // Si cambió lo que debe, la cuota o la fecha: nuevo punto de partida desde ahora.
+  if (!d || debe !== Math.max(0, e.debe) || cuota !== (Number(d.cuota) || null) || proximo !== e.proximo) {
+    const ahora = new Date(); ahora.setSeconds(0, 0);
+    Object.assign(datos, { saldo: debe, saldo_desde: ahora.toISOString(), cuota, proximo_pago: proximo });
+  }
+  let x = d;
+  if (d) Object.assign(d, await est.datos.actualizarDeuda(d.id, datos));
+  else { x = await est.datos.crearDeuda({ ...datos, orden: 200 }); est.deudas.push(x); }
+  if (!pre.despuesDe) { aviso(d ? 'Guardado' : `${x.nombre} agregado a "Te deben"`); pintar(); }
+  return x;
+}
+
+// Bandeja: "Me pagó alguien que me debe" → ¿quién?
+async function elegirCobro(movId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const lista = meDeben();
+  let elegido = null;
+  if (lista.length) {
+    const r = await dialogo({
+      titulo: '¿Quién te pagó?',
+      cuerpo: `<div class="opciones-deuda">${lista.map((d, i) => `
+        <label class="opcion"><input type="radio" name="quien" value="${d.id}" ${i ? '' : 'checked'}>
+          <span>🤝 <b>${esc(d.nombre)}</b> <small>${debeHoy(d).debe > 0 ? `te debe ${pesos(debeHoy(d).debe)}` : 'al día'}</small></span></label>`).join('')}
+        <label class="opcion"><input type="radio" name="quien" value="nueva"><span>➕ <b>Otra persona</b></span></label></div>`,
+      aceptar: 'Continuar',
+    });
+    if (!r) return;
+    if (r.quien !== 'nueva') elegido = deuda(Number(r.quien));
+  }
+  if (!elegido) {
+    const nombre = titulo(normalizarClave(m.contraparte || '').split(' ').slice(0, 2).join(' '));
+    elegido = await editarMeDeben(null, { nombre, despuesDe: Number(m.monto) });
+    if (!elegido) return;
+  }
+  await cobrar(movId, elegido.id);
+}
+
+// Une un ingreso a la persona que te debe y avisa cuánto queda.
+async function cobrar(movId, deudaId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const d = deuda(deudaId);
+  const cambios = { estado: 'clasificado', ambito: 'personal', categoria_id: catCobros()?.id ?? null, deuda_id: d.id };
+  if (est.notas[movId] !== undefined) cambios.nota = est.notas[movId].trim() || null;
+  Object.assign(m, await est.datos.actualizarMovimiento(movId, cambios));
+  delete est.notas[movId]; delete est.ambitoTarjeta[movId]; delete est.catTarjeta[movId];
+  await trasCobro(m, d);
+}
+async function trasCobro(m, d) {
+  const clave = m.origen === 'sms' ? normalizarClave(m.contraparte) : '';
+  if (clave && !sugerirDeuda(m.contraparte, [d])) Object.assign(d, await est.datos.actualizarDeuda(d.id, { claves: [...(d.claves || []), clave] }));
+  const e = debeHoy(d);
+  if (e.debe < 0) aviso(`🎉 ${d.nombre} está al día y te adelantó ${pesos(-e.debe)}`);
+  else if (e.debe === 0) aviso(`🎉 ${d.nombre} quedó al día contigo`);
+  else aviso(`Pago guardado · ${d.nombre} todavía te debe ${pesos(e.debe)}`);
+  pintar(true);
 }
 
 // ── SERVICIOS ──
@@ -1948,7 +2107,8 @@ async function abrirEditor(m) {
   let ambito = base.ambito || sugerir(base.contraparte, est.reglas)?.ambito || (tipo === 'ingreso' ? 'trabajo' : 'personal');
   let catId = base.categoria_id || sugerir(base.contraparte, est.reglas)?.categoria_id || null;
   let interno = esInterno(base);
-  let deudaSel = base.deuda_id || null;
+  let deudaSel = base.tipo !== 'ingreso' ? base.deuda_id || null : null;
+  let cobroSel = base.tipo === 'ingreso' ? base.deuda_id || null : null;
 
   const promesa = dialogo({
     titulo: nuevo ? 'Agregar movimiento' : m.estado === 'revisar' ? 'Completar datos' : 'Editar movimiento',
@@ -1966,7 +2126,9 @@ async function abrirEditor(m) {
         <button type="button" data-v="personal">Personal</button><button type="button" data-v="trabajo">Trabajo</button>
       </div>
       <div class="chips" id="ed-cats"></div>
-      ${soloDeudas().length ? `<label id="ed-deuda-caja">💳 ¿Es abono a una deuda?<select name="deuda_id" id="ed-deuda"><option value="">No</option>${est.deudas
+      ${catCobros() && meDeben().length ? `<label id="ed-cobro-caja">🤝 ¿Es un pago de alguien que te debe?<select name="cobro_id" id="ed-cobro"><option value="">No</option>${meDeben()
+        .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
+      ${soloDeudas().length ? `<label id="ed-deuda-caja">💳 ¿Es abono a una deuda?<select name="deuda_id" id="ed-deuda"><option value="">No</option>${soloDeudas()
         .filter((d) => falta(d) > 0 || d.id === base.deuda_id)
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       <label>Nota (opcional)<input name="nota" placeholder="¿De qué fue?" value="${esc(base.nota || '')}"></label>
@@ -1981,11 +2143,13 @@ async function abrirEditor(m) {
     d.querySelectorAll('#ed-ambito button').forEach((b) => b.classList.toggle('activo', b.dataset.v === ambito));
     const cajaDeuda = d.querySelector('#ed-deuda-caja');
     if (cajaDeuda) cajaDeuda.hidden = interno || tipo !== 'gasto';
-    const esAbono = !!deudaSel && tipo === 'gasto' && !interno;
+    const cajaCobro = d.querySelector('#ed-cobro-caja');
+    if (cajaCobro) cajaCobro.hidden = interno || tipo !== 'ingreso';
+    const esAbono = !interno && ((!!deudaSel && tipo === 'gasto') || (!!cobroSel && tipo === 'ingreso'));
     d.querySelector('#ed-interno').closest('label').hidden = esAbono;
     d.querySelector('#ed-ambito').hidden = interno || esAbono;
     d.querySelector('#ed-cats').hidden = interno || esAbono;
-    const cats = est.categorias.filter((c) => (c.activa || c.id === catId) && c.tipo === tipo && c.ambito === ambito && (c.especial !== 'deudas' || c.id === catId));
+    const cats = est.categorias.filter((c) => (c.activa || c.id === catId) && c.tipo === tipo && c.ambito === ambito && (!c.especial || c.id === catId));
     if (!cats.some((c) => c.id === catId)) catId = null;
     d.querySelector('#ed-cats').innerHTML = cats.map((c) =>
       `<button type="button" class="chip ${c.id === catId ? 'chip-activo' : ''}" data-cat="${c.id}">${esc(c.icono)} ${esc(c.nombre)}</button>`).join('');
@@ -2000,6 +2164,7 @@ async function abrirEditor(m) {
   });
   d.querySelector('#ed-interno').addEventListener('change', (e) => { interno = e.target.checked; pintarEd(); });
   d.querySelector('#ed-deuda')?.addEventListener('change', (e) => { deudaSel = Number(e.target.value) || null; pintarEd(); });
+  d.querySelector('#ed-cobro')?.addEventListener('change', (e) => { cobroSel = Number(e.target.value) || null; pintarEd(); });
   d._recoger = () => ({ tipo, ambito, categoria_id: catId, interno });
   pintarEd();
   if (nuevo) setTimeout(() => inMonto.focus(), 50);
@@ -2019,9 +2184,9 @@ async function abrirEditor(m) {
     ambito: r.interno ? null : r.ambito, categoria_id: r.interno ? null : r.categoria_id, nota: r.nota.trim() || null,
     estado: r.interno || r.categoria_id ? 'clasificado' : 'por_clasificar',
   };
-  const deudaId = !r.interno && r.tipo === 'gasto' ? Number(r.deuda_id) || null : null;
+  const deudaId = r.interno ? null : r.tipo === 'gasto' ? Number(r.deuda_id) || null : Number(r.cobro_id) || null;
   if (est.deudasListas) datos.deuda_id = deudaId;
-  if (deudaId) Object.assign(datos, { ambito: 'personal', categoria_id: catDeudas()?.id ?? null, estado: 'clasificado' });
+  if (deudaId) Object.assign(datos, { ambito: 'personal', categoria_id: (r.tipo === 'gasto' ? catDeudas() : catCobros())?.id ?? null, estado: 'clasificado' });
   if (r.interno) datos.subtipo = 'entre_cuentas';
   else if (esInterno(base)) datos.subtipo = 'transferencia';
   let guardado;
@@ -2033,6 +2198,7 @@ async function abrirEditor(m) {
     Object.assign(m, guardado);
   }
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
+  if (deudaId && deudaId !== base.deuda_id && r.tipo === 'ingreso') return trasCobro(guardado, deuda(deudaId));
   if (deudaId && deudaId !== base.deuda_id) {
     const dd = deuda(deudaId);
     return trasAbono(guardado, dd, (await preguntarCompras(guardado, dd)) || []);

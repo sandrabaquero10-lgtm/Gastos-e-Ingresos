@@ -25,7 +25,7 @@ export function armarLibro(XLSX, d) {
   })), [22, 10, 14, 12, 30, 14, 22, 14, 24, 14, 60], 'Movimientos');
   const deudas = d.deudas.filter((x) => x.tipo !== 'servicio');
   hoja(deudas.map((x) => ({
-    Nombre: x.nombre, Tipo: x.tipo, 'Debías (base)': Number(x.saldo) || 0, Desde: x.saldo_desde,
+    Nombre: x.nombre, Tipo: x.tipo === 'me_deben' ? 'Me debe' : x.tipo, 'Debías (base)': Number(x.saldo) || 0, Desde: x.saldo_desde,
     Cuota: Number(x.cuota) || '', 'Próximo pago': x.proximo_pago || '', 'Cómo sale en el SMS': (x.claves || []).join(', '),
   })), [20, 10, 14, 22, 12, 14, 24], 'Deudas');
   hoja(d.compras.map((c) => ({
