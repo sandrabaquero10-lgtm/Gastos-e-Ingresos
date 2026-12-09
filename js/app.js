@@ -258,6 +258,37 @@ async function procesarNuevos() {
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
 }
 
+// Si MacroDroid no mandó un SMS: lo copias del celular y lo pegas aquí. La app lo lee igual.
+async function pegarSms() {
+  const promesa = dialogo({
+    titulo: '📋 Pegar mensaje del banco',
+    cuerpo: `
+      <p class="ayuda">En tus mensajes, deja presionado el SMS de Bancolombia → <b>Copiar</b>. Luego pégalo aquí abajo.</p>
+      <button type="button" class="btn btn-suave btn-ancho" id="pg-pegar">📋 Pegar lo que copié</button>
+      <label>Mensaje<textarea name="texto" rows="6" required placeholder="Bancolombia: Compraste $..."></textarea></label>`,
+    aceptar: 'Leer mensaje',
+  });
+  const dl = dialogo.ultimo;
+  dl.querySelector('#pg-pegar').addEventListener('click', async () => {
+    try { dl.querySelector('[name=texto]').value = await navigator.clipboard.readText(); }
+    catch { aviso('No pude pegarlo solo. Deja presionado el cuadro y toca "Pegar".', 'error'); }
+  });
+  const r = await promesa;
+  if (!r) return;
+  const limpio = r.texto.replace(/\s+/g, ' ').trim();
+  if (!/bancolombia/i.test(limpio)) return aviso('Ese no parece un mensaje de Bancolombia', 'error');
+  if (est.movimientos.some((m) => (m.texto_original || '').replace(/\s+/g, ' ').trim().toLowerCase() === limpio.toLowerCase())) {
+    return aviso('Ese mensaje ya estaba en la app ✓');
+  }
+  const m = await est.datos.crearMovimiento({ origen: 'sms', texto_original: limpio, estado: 'nuevo' });
+  est.movimientos.unshift(m);
+  await procesarNuevos();
+  const leido = est.movimientos.find((x) => x.id === m.id);
+  est.vista = 'bandeja';
+  aviso(leido.estado === 'revisar' ? 'Lo guardé, pero revisa los datos' : `Listo ✓ ${leido.tipo === 'ingreso' ? '+' : '−'}${pesos(leido.monto)} · ${leido.contraparte || ''}`);
+  pintar();
+}
+
 // ── Pantalla de inicio de sesión ──
 function pantallaEntrar() {
   const demo = est.datos.modo === 'demo';
@@ -365,6 +396,7 @@ raiz.addEventListener('click', async (e) => {
       pintar();
     },
     recargar: () => cargar(),
+    'pegar-sms': () => pegarSms(),
     'respaldo-drive': () => respaldarEnDrive(),
     'respaldo-descargar': () => descargarRespaldo(),
     'nueva-cat': () => nuevaCategoria(),
@@ -448,6 +480,7 @@ function vistaBandeja() {
         <h2>Todo al día</h2>
         <p>No tienes movimientos por clasificar. Los nuevos aparecerán aquí automáticamente.</p>
         <button class="btn btn-suave" data-accion="recargar">Buscar nuevos</button>
+        <button class="enlace" data-accion="pegar-sms">📋 ¿No llegó un SMS? Pégalo aquí</button>
       </div>`;
   }
   return `
@@ -461,7 +494,8 @@ function vistaBandeja() {
     ${avisoPresupuesto()}
     ${avisoRespaldo()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
-    <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>`;
+    <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>
+    <button class="enlace enlace-pegar" data-accion="pegar-sms">📋 ¿No llegó un SMS? Pégalo aquí</button>`;
 }
 
 function tarjeta(m) {

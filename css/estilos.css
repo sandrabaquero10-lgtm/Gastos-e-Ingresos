@@ -592,3 +592,11 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .r-bien { background: var(--ingreso); }
 .r-cerca { background: var(--alerta); }
 .r-pasado { background: var(--peligro); }
+
+/* ── Pegar SMS ── */
+textarea {
+  width: 100%; padding: 12px 14px; resize: vertical; font: inherit; font-size: 15px; font-weight: 400;
+  border: 1.5px solid var(--linea); border-radius: var(--radio-chico); background: var(--superficie); color: var(--tinta); outline: none;
+}
+textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento-suave); }
+.enlace-pegar { display: block; margin: 18px auto 8px; }
