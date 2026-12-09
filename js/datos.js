@@ -89,7 +89,7 @@ function datosNube(sb) {
 
 // ── Modo demostración: datos de ejemplo (ficticios) guardados en este navegador ──
 function datosDemo() {
-  const LLAVE = 'mis-cuentas-demo-v3';
+  const LLAVE = 'mis-cuentas-demo-v4';
   let db = JSON.parse(localStorage.getItem(LLAVE) || 'null') || semilla();
   const guardar = () => localStorage.setItem(LLAVE, JSON.stringify(db));
   const id = () => crypto.randomUUID();
@@ -180,6 +180,7 @@ function semilla() {
     ['gasto', 389000, 'ADOBE SYSTEMS', 'Software y apps', 10], ['gasto', 35000, 'Recarga celular', 'Celular', 4],
     ['gasto', 92000, 'RESTAURANTE EL MOLINO', 'Comida y restaurantes', 7], ['ingreso', 320000, 'Pago en efectivo · Boda Gómez', 'Pago de cliente', 2],
     ['gasto', 18000, 'Taxi a rodaje', 'Transporte de trabajo', 2], ['gasto', 210000, 'MERCADO LA 14', 'Mercado', 11],
+    ['gasto', 16900, 'STREAMFLIX', 'Entretenimiento y juegos', 5],
   ].map(([tipo, monto, contraparte, n, dias]) => {
     const d = new Date(hoy); d.setDate(d.getDate() - dias);
     return { id: crypto.randomUUID(), creado_en: d.toISOString(), origen: contraparte.includes('efectivo') || contraparte.includes('Taxi') ? 'manual' : 'sms',
@@ -196,6 +197,7 @@ function semilla() {
       ['gasto', 29900, 'Software y apps', 'CapCut'],
       ['gasto', 60000 + ((k * 41000) % 220000), 'Comida y restaurantes', 'RESTAURANTE'],
       ...(k % 3 === 0 ? [['gasto', 850000, 'Equipo', 'LENTE CAMARA']] : []),
+      ...(k <= 4 ? [['gasto', 16900, 'Entretenimiento y juegos', 'STREAMFLIX']] : []),
     ];
     for (const [tipo, monto, n, contraparte] of plan) {
       const d = new Date(base); d.setDate(3 + pasados.length % 24);

@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 import { crearDatos } from './datos.js';
 import { leerMensaje, normalizarClave, sugerir } from './lector.js';
+import { mesAnterior, compararMeses, detectarSuscripciones, sugerirPresupuestos } from './analisis.js';
 import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
@@ -382,6 +383,14 @@ raiz.addEventListener('click', async (e) => {
     'plan-completo': () => { est.planCompleto = !est.planCompleto; pintar(); },
     'guardar-mensual': () => guardarMensual(),
     'usar-sugerido': () => guardarMensual(Number(b.dataset.valor)),
+    'ver-mes': () => { est.vista = 'resumen'; est.periodo = 'mes'; est.mes = b.dataset.mes; window.scrollTo(0, 0); pintar(); },
+    'mes-visto': async () => {
+      await est.datos.guardarPreferencia('resumen_visto', b.dataset.mes);
+      est.preferencias.resumen_visto = b.dataset.mes; pintar(true);
+    },
+    'no-suscripcion': () => noEsSuscripcion(b.dataset.clave),
+    'usar-presupuestos': () => guardarPresupuestos(sugeridos().sugeridos),
+    'editar-presupuestos': () => editarPresupuestos(),
   };
   await intentar(acciones[accion]);
 });
@@ -426,7 +435,9 @@ function vistaBandeja() {
     return `
       <header class="cabecera"><h1>Bandeja</h1></header>
       ${tarjetaSaldo()}
+      ${avisoMesPasado()}
       ${avisoPagos()}
+      ${avisoPresupuesto()}
       ${avisoRespaldo()}
       <div class="vacio">
         <div class="vacio-ico">✓</div>
@@ -441,7 +452,9 @@ function vistaBandeja() {
       <button class="btn-icono" data-accion="recargar" aria-label="Actualizar"><svg viewBox="0 0 24 24" class="ico"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </header>
     ${tarjetaSaldo()}
+    ${avisoMesPasado()}
     ${avisoPagos()}
+    ${avisoPresupuesto()}
     ${avisoRespaldo()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
     <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>`;
@@ -866,6 +879,9 @@ function vistaResumen() {
       ${sinClas ? `<p class="ayuda">${pesos(sinClas)} en gastos aún sin clasificar.</p>` : ''}
     </section>
 
+    ${panelPresupuestos(est.mes)}
+    ${panelComparacion(est.mes)}
+
     <section class="panel">
       <h3>Gastos por categoría</h3>
       ${!filasCat.length ? '<p class="ayuda">Sin gastos este mes.</p>' : `<div class="barras">${filasCat.map(({ c, v }) => `
@@ -874,6 +890,8 @@ function vistaResumen() {
           <div class="barra-pista"><span class="barra-relleno r-${c.ambito}" style="width:${(v / maxCat) * 100}%"></span></div>
         </div>`).join('')}</div>`}
     </section>
+
+    ${est.mes === mesDe(new Date()) ? panelSuscripciones() : ''}
 
     <section class="panel">
       <h3>Exportar</h3>
@@ -950,6 +968,194 @@ function descargar(blob, nombre) {
   a.href = URL.createObjectURL(blob); a.download = nombre;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ── ANÁLISIS: así te fue, suscripciones y presupuestos ──
+const catNombre = (id) => est.categorias.find((c) => c.nombre === id)?.id;
+function planos() {
+  return movReales().filter((m) => m.tipo && m.monto && fechaMov(m) && !esInterno(m)).map((m) => ({
+    mes: mesDe(fechaMov(m)), dia: diaDe(fechaMov(m)), tipo: m.tipo, monto: Number(m.monto),
+    cat: m.estado === 'clasificado' ? m.categoria_id ?? null : null, subtipo: m.subtipo, deuda: m.deuda_id,
+    clave: normalizarClave(m.contraparte || ''), nombre: m.contraparte || '',
+  }));
+}
+const etiquetaCat = (k) => {
+  if (k === 'sin' || k == null) return '• Sin clasificar';
+  const c = categoria(Number(k)); return c ? `${c.icono} ${c.nombre}` : '• Otra';
+};
+const flecha = (pct, bueno) => pct == null ? '' : `<span class="cambio ${pct === 0 ? '' : (pct > 0) === bueno ? 'cambio-bien' : 'cambio-mal'}">${pct > 0 ? '▲' : pct < 0 ? '▼' : '='} ${Math.abs(pct)}%</span>`;
+
+// 📊 Comparación de un mes con el anterior
+const noComparar = () => ['sin', catDeudas()?.id].filter(Boolean);
+function panelComparacion(mes) {
+  const hoy = diaDe(new Date());
+  const enCurso = mes === hoy.slice(0, 7);
+  const hasta = enCurso ? Number(hoy.slice(8)) : 31;
+  const c = compararMeses(planos(), mes, { hastaDia: hasta, ignorar: noComparar() });
+  if (!c.hayAnterior || !c.actual.n) return '';
+  const fila = (x) => `<li><span>${esc(etiquetaCat(x.cat))}</span><b class="${x.dif > 0 ? 'cambio-mal' : 'cambio-bien'}">${x.dif > 0 ? '+' : '−'}${pesos(Math.abs(x.dif))}</b></li>`;
+  return `
+    <section class="panel">
+      <h3>📊 Comparado con ${nombreMes(mesAnterior(mes)).split(' ')[0].toLowerCase()}</h3>
+      ${enCurso ? `<p class="ayuda">Del 1 al ${hasta} de cada mes, para que sea justo.</p>` : ''}
+      <div class="comparar">
+        <div><small>Gastos</small><b>${pesos(c.actual.gas)}</b>${flecha(c.gastoPct, false)}<small class="antes">antes ${pesos(c.anterior.gas)}</small></div>
+        <div><small>Ingresos</small><b>${pesos(c.actual.ing)}</b>${flecha(c.ingresoPct, true)}<small class="antes">antes ${pesos(c.anterior.ing)}</small></div>
+      </div>
+      ${c.subidas.length ? `<p class="ayuda">Donde gastaste <b>más</b>:</p><ul class="cambios">${c.subidas.slice(0, 3).map(fila).join('')}</ul>` : ''}
+      ${c.bajadas.length ? `<p class="ayuda">Donde gastaste <b>menos</b>:</p><ul class="cambios">${c.bajadas.slice(0, 3).map(fila).join('')}</ul>` : ''}
+    </section>`;
+}
+
+// Tarjeta de la bandeja los primeros días del mes: cómo te fue el mes que terminó.
+function avisoMesPasado() {
+  if (!est.deudasListas) return '';
+  const hoy = diaDe(new Date());
+  if (Number(hoy.slice(8)) > 10) return '';
+  const mes = mesAnterior(hoy.slice(0, 7));
+  if (est.preferencias.resumen_visto === mes) return '';
+  const c = compararMeses(planos(), mes, { ignorar: noComparar() });
+  if (c.actual.n < 3) return '';
+  const balance = c.actual.ing - c.actual.gas;
+  const abonos = planos().filter((m) => m.mes === mes && m.deuda && m.tipo === 'gasto').reduce((s, m) => s + m.monto, 0);
+  const sube = c.subidas[0], baja = c.bajadas[0];
+  return `
+    <section class="panel mes-pasado">
+      <h3>📊 Así te fue en ${nombreMes(mes).split(' ')[0].toLowerCase()}</h3>
+      <div class="comparar">
+        <div><small>Ganaste</small><b class="monto-ingreso">${pesos(c.actual.ing)}</b>${flecha(c.ingresoPct, true)}</div>
+        <div><small>Gastaste</small><b>${pesos(c.actual.gas)}</b>${flecha(c.gastoPct, false)}</div>
+      </div>
+      <p class="mes-frase">${balance >= 0 ? `🎉 Te sobraron <b>${pesos(balance)}</b>.` : `😬 Gastaste <b>${pesos(-balance)}</b> más de lo que ganaste.`}</p>
+      ${sube ? `<p class="ayuda">📈 Lo que más subió: <b>${esc(etiquetaCat(sube.cat))}</b> (+${pesos(sube.dif)})</p>` : ''}
+      ${baja ? `<p class="ayuda">📉 Donde más ahorraste: <b>${esc(etiquetaCat(baja.cat))}</b> (−${pesos(-baja.dif)})</p>` : ''}
+      ${abonos ? `<p class="ayuda">💳 Abonaste <b>${pesos(abonos)}</b> a tus deudas.</p>` : ''}
+      <div class="botones-fila">
+        <button class="btn btn-suave" data-accion="ver-mes" data-mes="${mes}">Ver todo</button>
+        <button class="btn btn-primario" data-accion="mes-visto" data-mes="${mes}">¡Listo! 👍</button>
+      </div>
+    </section>`;
+}
+
+// 🔁 Suscripciones
+function suscripciones() {
+  const fuera = [catNombre('Servicios del hogar'), catDeudas()?.id].filter(Boolean);
+  const movs = planos().filter((m) => !m.deuda && !fuera.includes(m.cat));
+  return detectarSuscripciones(movs, { catSuscripciones: catNombre('Suscripciones'), mesActual: mesDe(new Date()),
+    ignorar: est.preferencias.no_suscripcion || [] });
+}
+function panelSuscripciones() {
+  const lista = suscripciones();
+  if (!lista.length) return '';
+  const total = lista.reduce((s, x) => s + x.monto, 0);
+  return `
+    <section class="panel">
+      <h3>🔁 Tus suscripciones</h3>
+      <p class="ayuda">Cobros que se repiten cada mes. Suman <b>${pesos(total)} al mes</b> (${pesos(total * 12)} al año).</p>
+      <ul class="suscripciones">${lista.map((s) => `
+        <li>
+          <div><b>${esc(s.nombre)}</b><small>Último cobro ${diaCorto(s.ultimo)} · próximo ≈ ${diaCorto(sumarMes(s.ultimo, 1))}</small></div>
+          <b>${pesos(s.monto)}</b>
+          <button class="enlace" data-accion="no-suscripcion" data-clave="${esc(s.clave)}" aria-label="No es suscripción">No es</button>
+        </li>`).join('')}</ul>
+      <p class="ayuda">💡 ¿Hay alguna que ya no usas? Cancelarla es plata que te queda cada mes.</p>
+    </section>`;
+}
+async function noEsSuscripcion(clave) {
+  const lista = [...new Set([...(est.preferencias.no_suscripcion || []), clave])];
+  await est.datos.guardarPreferencia('no_suscripcion', lista);
+  est.preferencias.no_suscripcion = lista;
+  aviso('Listo, ya no la cuento como suscripción'); pintar(true);
+}
+
+// 🎯 Presupuestos
+const presupuestos = () => est.preferencias.presupuestos || {};
+const sugeridos = () => sugerirPresupuestos(planos(), mesDe(new Date()), { excluir: [catDeudas()?.id].filter(Boolean) });
+function gastoPorCat(mes) {
+  const r = {};
+  for (const m of planos()) if (m.mes === mes && m.tipo === 'gasto' && m.cat != null) r[m.cat] = (r[m.cat] || 0) + m.monto;
+  return r;
+}
+function estadoPresupuestos(mes) {
+  const gasto = gastoPorCat(mes);
+  return Object.entries(presupuestos()).filter(([, tope]) => tope > 0).map(([cat, tope]) => {
+    const g = gasto[cat] || 0;
+    return { cat, tope, gasto: g, pct: Math.round((g / tope) * 100) };
+  }).sort((a, b) => b.pct - a.pct);
+}
+function panelPresupuestos(mes) {
+  const lista = estadoPresupuestos(mes);
+  const esteMes = mes === mesDe(new Date());
+  if (!lista.length) {
+    if (!esteMes || !est.deudasListas) return '';
+    const s = sugeridos();
+    const cats = Object.entries(s.sugeridos).sort((a, b) => b[1] - a[1]);
+    if (!cats.length) {
+      return `
+        <section class="panel">
+          <h3>🎯 Presupuestos</h3>
+          <p class="ayuda">Cuando lleves <b>2 meses completos</b> usando la app, te sugiero cuánto gastar en cada categoría según lo que gastas normalmente.${s.meses ? ' ¡Ya llevas 1, falta poquito!' : ''}</p>
+          <button class="btn btn-suave" data-accion="editar-presupuestos">Ponerlos yo misma</button>
+        </section>`;
+    }
+    return `
+      <section class="panel">
+        <h3>🎯 Presupuestos sugeridos</h3>
+        <p class="ayuda">Según lo que gastaste en promedio los últimos ${s.meses} meses, te sugiero estos topes al mes:</p>
+        <ul class="cambios">${cats.map(([c, v]) => `<li><span>${esc(etiquetaCat(c))}</span><b>${pesos(v)}</b></li>`).join('')}</ul>
+        <p class="ayuda">Total: <b>${pesos(cats.reduce((t, [, v]) => t + v, 0))}</b> al mes. Te aviso cuando vayas llegando al tope.</p>
+        <div class="botones-fila">
+          <button class="btn btn-suave" data-accion="editar-presupuestos">Cambiar valores</button>
+          <button class="btn btn-primario" data-accion="usar-presupuestos">Usar estos</button>
+        </div>
+      </section>`;
+  }
+  const tot = lista.reduce((t, x) => ({ tope: t.tope + x.tope, gasto: t.gasto + x.gasto }), { tope: 0, gasto: 0 });
+  return `
+    <section class="panel">
+      <div class="panel-cab"><h3>🎯 Presupuesto del mes</h3><button class="enlace" data-accion="editar-presupuestos">Ajustar</button></div>
+      <p class="ayuda">Llevas <b>${pesos(tot.gasto)}</b> de <b>${pesos(tot.tope)}</b>${tot.tope > tot.gasto ? ` · te quedan ${pesos(tot.tope - tot.gasto)}` : ''}.</p>
+      <div class="barras">${lista.map((x) => `
+        <div class="barra-fila">
+          <div class="barra-etq"><span>${esc(etiquetaCat(x.cat))}</span><span><b>${pesos(x.gasto)}</b> <small>de ${pesos(x.tope)}</small></span></div>
+          <div class="barra-pista"><span class="barra-relleno ${x.pct >= 100 ? 'r-pasado' : x.pct >= 80 ? 'r-cerca' : 'r-bien'}" style="width:${Math.min(100, x.pct)}%"></span></div>
+          ${x.pct >= 100 ? `<small class="cambio-mal">Te pasaste por ${pesos(x.gasto - x.tope)}</small>` : x.pct >= 80 ? `<small class="aviso-cerca">Vas en ${x.pct}%, ¡ojo!</small>` : ''}
+        </div>`).join('')}</div>
+    </section>`;
+}
+function avisoPresupuesto() {
+  const lista = estadoPresupuestos(mesDe(new Date())).filter((x) => x.pct >= 90);
+  if (!lista.length) return '';
+  const x = lista[0];
+  const txt = x.pct >= 100 ? `Te pasaste del presupuesto de <b>${esc(etiquetaCat(x.cat))}</b> (${pesos(x.gasto)} de ${pesos(x.tope)})`
+    : `Ya usaste el <b>${x.pct}%</b> de tu presupuesto de <b>${esc(etiquetaCat(x.cat))}</b>`;
+  return `<button class="alerta alerta-respaldo" data-accion="ver-mes" data-mes="${mesDe(new Date())}">🎯 ${txt}${lista.length > 1 ? ` y ${lista.length - 1} más` : ''}. <b>Ver ›</b></button>`;
+}
+async function guardarPresupuestos(valores) {
+  const limpio = Object.fromEntries(Object.entries(valores).filter(([, v]) => v > 0));
+  await est.datos.guardarPreferencia('presupuestos', limpio);
+  est.preferencias.presupuestos = limpio;
+  aviso(Object.keys(limpio).length ? '🎯 Presupuestos guardados' : 'Presupuestos borrados'); pintar(true);
+}
+async function editarPresupuestos() {
+  const actual = presupuestos(), sug = sugeridos().sugeridos;
+  const cats = est.categorias.filter((c) => c.activa && c.tipo === 'gasto' && c.especial !== 'deudas')
+    .sort((a, b) => ((actual[b.id] || sug[b.id] || 0) - (actual[a.id] || sug[a.id] || 0)) || a.ambito.localeCompare(b.ambito) || a.orden - b.orden);
+  const promesa = dialogo({
+    titulo: '🎯 Presupuestos del mes',
+    cuerpo: `
+      <p class="ayuda">Escribe cuánto quieres gastar como máximo cada mes. Deja en blanco las que no quieras controlar.</p>
+      ${cats.map((c) => `
+        <label class="campo-monto">${esc(c.icono)} ${esc(c.nombre)}${sug[c.id] ? ` <small class="ayuda">(sugerido ${pesos(sug[c.id])})</small>` : ''}
+          ${campoPesos('p' + c.id, actual[c.id] ?? (Object.keys(actual).length ? null : sug[c.id]))}</label>`).join('')}`,
+    aceptar: 'Guardar',
+    peligro: Object.keys(actual).length ? 'Borrar todos' : null,
+  });
+  formatearPesos(dialogo.ultimo);
+  const r = await promesa;
+  if (!r) return;
+  if (r.__peligro) { if (confirm('¿Borrar todos los presupuestos?')) await guardarPresupuestos({}); return; }
+  await guardarPresupuestos(Object.fromEntries(cats.map((c) => [c.id, aNumero(r['p' + c.id]) || 0])));
 }
 
 // ── DEUDAS ──

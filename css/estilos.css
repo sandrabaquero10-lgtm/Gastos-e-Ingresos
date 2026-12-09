@@ -563,3 +563,32 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .aprox, .pago-valor small, .proximo small.aprox { color: var(--tinta-3); font-weight: 500; font-size: 12px; }
 .pago-valor small { font-size: 12px; }
 .alerta-respaldo { width: 100%; text-align: left; background: var(--acento-suave); color: var(--acento); }
+
+/* ── Así te fue · suscripciones · presupuestos ── */
+.comparar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 10px; }
+.comparar > div { background: var(--fondo); border-radius: var(--radio-chico); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.comparar small { color: var(--tinta-2, #6B6875); font-size: 12px; }
+.comparar b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.comparar .antes { font-size: 11px; }
+.cambio { font-size: 12px; font-weight: 600; }
+.cambio-bien { color: var(--ingreso); }
+.cambio-mal { color: var(--peligro); }
+.aviso-cerca { color: var(--alerta); }
+.cambios { list-style: none; margin: 4px 0 10px; padding: 0; }
+.cambios li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--linea); font-size: 14px; }
+.cambios li:last-child { border-bottom: 0; }
+.cambios b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mes-pasado { border: 2px solid var(--acento-suave); }
+.mes-frase { font-size: 15px; margin: 4px 0 8px; }
+.botones-fila { display: flex; gap: 8px; margin-top: 10px; }
+.botones-fila .btn { flex: 1; }
+.panel-cab { display: flex; justify-content: space-between; align-items: baseline; }
+.suscripciones { list-style: none; margin: 6px 0; padding: 0; }
+.suscripciones li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--linea); }
+.suscripciones li:last-child { border-bottom: 0; }
+.suscripciones li div { display: flex; flex-direction: column; min-width: 0; }
+.suscripciones li div b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suscripciones small { font-size: 12px; color: var(--tinta-2, #6B6875); }
+.r-bien { background: var(--ingreso); }
+.r-cerca { background: var(--alerta); }
+.r-pasado { background: var(--peligro); }
