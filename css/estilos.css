@@ -562,3 +562,4 @@ dialog.hoja::backdrop { background: rgba(10, 10, 14, .45); backdrop-filter: blur
 .pago-valor { font-weight: 750; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .aprox, .pago-valor small, .proximo small.aprox { color: var(--tinta-3); font-weight: 500; font-size: 12px; }
 .pago-valor small { font-size: 12px; }
+.alerta-respaldo { width: 100%; text-align: left; background: var(--acento-suave); color: var(--acento); }

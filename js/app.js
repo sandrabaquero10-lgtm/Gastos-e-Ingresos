@@ -4,6 +4,8 @@
 import { crearDatos } from './datos.js';
 import { leerMensaje, normalizarClave, sugerir } from './lector.js';
 import { leerCaptura, juntarCapturas } from './captura.js';
+import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
+import { GOOGLE_CLIENT_ID } from './config.js';
 import { faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -237,6 +239,7 @@ async function cargar() {
   Object.assign(est, d);
   await procesarNuevos();
   await sincronizarServicios().catch((e) => console.error(e));
+  prepararGoogle(GOOGLE_CLIENT_ID); // se carga antes, para que la ventana de Google abra al primer toque
   pintar();
 }
 
@@ -361,6 +364,8 @@ raiz.addEventListener('click', async (e) => {
       pintar();
     },
     recargar: () => cargar(),
+    'respaldo-drive': () => respaldarEnDrive(),
+    'respaldo-descargar': () => descargarRespaldo(),
     'nueva-cat': () => nuevaCategoria(),
     'editar-cat': () => editarCategoria(Number(id)),
     saldo: () => ajustarSaldo(),
@@ -422,6 +427,7 @@ function vistaBandeja() {
       <header class="cabecera"><h1>Bandeja</h1></header>
       ${tarjetaSaldo()}
       ${avisoPagos()}
+      ${avisoRespaldo()}
       <div class="vacio">
         <div class="vacio-ico">✓</div>
         <h2>Todo al día</h2>
@@ -436,6 +442,7 @@ function vistaBandeja() {
     </header>
     ${tarjetaSaldo()}
     ${avisoPagos()}
+    ${avisoRespaldo()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
     <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>`;
 }
@@ -1545,6 +1552,71 @@ async function revisarCaptura(r) {
   pintar();
 }
 
+// ── COPIA DE SEGURIDAD ──
+const DIAS_RESPALDO = 30;
+const ultimoRespaldo = () => est.preferencias.respaldo?.fecha || null;
+const diasDesde = (iso) => Math.floor((Date.now() - new Date(iso).getTime()) / 864e5);
+
+function avisoRespaldo() {
+  if (!est.deudasListas || movReales().length < 10) return '';
+  const u = ultimoRespaldo();
+  if (u && diasDesde(u) < DIAS_RESPALDO) return '';
+  const accion = GOOGLE_CLIENT_ID ? 'respaldo-drive' : 'respaldo-descargar';
+  return `<button class="alerta alerta-respaldo" data-accion="${accion}">☁️ ${u ? `Hace ${diasDesde(u)} días que no haces copia de seguridad.` : 'Todavía no tienes copia de seguridad de tus datos.'} <b>Hacerla ahora ›</b></button>`;
+}
+
+function panelRespaldo() {
+  const u = ultimoRespaldo();
+  const cuando = !u ? 'Todavía no has hecho ninguna copia.'
+    : `Última copia: <b>${fmtCorta.format(new Date(u))}</b>${est.preferencias.respaldo?.donde === 'drive' ? ' en Google Drive' : ' (descargada)'}${diasDesde(u) ? ` · hace ${diasDesde(u)} ${diasDesde(u) === 1 ? 'día' : 'días'}` : ' · hoy'}.`;
+  return `
+    <section class="panel">
+      <h3>☁️ Copia de seguridad</h3>
+      <p class="ayuda">${cuando}</p>
+      ${GOOGLE_CLIENT_ID ? `
+        <button class="btn btn-primario" data-accion="respaldo-drive">Guardar copia en Google Drive</button>
+        <p class="ayuda">Se guarda en tu Drive como <b>«${NOMBRE_ARCHIVO}»</b>. Cada copia <b>reemplaza la anterior</b>, así siempre tienes una sola y al día. La app solo puede ver ese archivo, no el resto de tu Drive.</p>`
+      : '<p class="ayuda">Falta conectar Google Drive. Mientras tanto puedes descargar la copia al celular.</p>'}
+      <button class="btn btn-suave" data-accion="respaldo-descargar">Descargar copia al celular</button>
+      <p class="ayuda">Es un Excel con todo: movimientos, deudas, compras a cuotas, servicios y categorías. Te recordaré cada ${DIAS_RESPALDO} días.</p>
+    </section>`;
+}
+
+const datosRespaldo = () => ({
+  movimientos: est.movimientos, categorias: est.categorias, reglas: est.reglas,
+  deudas: est.deudas, compras: est.compras, preferencias: est.preferencias,
+});
+async function blobRespaldo() {
+  const XLSX = await import('../vendor/xlsx.mjs');
+  const datos = XLSX.write(armarLibro(XLSX, datosRespaldo()), { type: 'array', bookType: 'xlsx' });
+  return new Blob([datos], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+async function marcarRespaldo(extra) {
+  const r = { ...(est.preferencias.respaldo || {}), ...extra, fecha: new Date().toISOString() };
+  await est.datos.guardarPreferencia('respaldo', r);
+  est.preferencias.respaldo = r;
+}
+
+async function respaldarEnDrive() {
+  // Primero el permiso (tiene que ser justo después del toque, si no el celular bloquea la ventana de Google).
+  const token = await pedirPermiso(GOOGLE_CLIENT_ID);
+  cargando('Guardando copia en Google Drive…');
+  try {
+    const id = await subirADrive(await blobRespaldo(), token, est.preferencias.respaldo?.drive_id);
+    await marcarRespaldo({ drive_id: id, donde: 'drive' });
+  } finally { cargando(null); }
+  aviso('☁️ Copia guardada en tu Google Drive');
+  pintar(true);
+}
+
+async function descargarRespaldo() {
+  aviso('Preparando la copia…');
+  const blob = await blobRespaldo();
+  descargar(blob, `mis-cuentas-copia-${diaDe(new Date())}.xlsx`);
+  await marcarRespaldo({ donde: 'descarga' });
+  pintar(true);
+}
+
 // ── AJUSTES ──
 function vistaAjustes() {
   const grupo = (ambito, tipo, titulo) => `
@@ -1572,6 +1644,7 @@ function vistaAjustes() {
       <h3>Lo que la app ha aprendido</h3>
       <p class="ayuda">${est.reglas.length} comercios y personas recordados. Cada vez que clasificas uno, la próxima vez te lo sugiere.</p>
     </section>
+    ${panelRespaldo()}
     <section class="panel">
       <h3>Seguridad</h3>
       <div class="fila-ajuste" id="ajuste-huella">
