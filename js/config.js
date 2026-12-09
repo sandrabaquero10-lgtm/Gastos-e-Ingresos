@@ -12,4 +12,4 @@ export const SUPABASE_ANON_KEY = 'sb_publishable_Rx2dPqlY-pBtr6NTiYbQWA_fqMeAJvl
 
 // Google Drive (copia de seguridad). El "ID de cliente" de Google Cloud es público por diseño.
 // Si está vacío, la copia solo se puede descargar al celular.
-export const GOOGLE_CLIENT_ID = '';
+export const GOOGLE_CLIENT_ID = '344608662667-38q4vngcer4ka8hfpbjaq2fgikf46gct.apps.googleusercontent.com';
