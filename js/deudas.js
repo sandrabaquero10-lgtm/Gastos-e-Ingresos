@@ -12,7 +12,9 @@ export const abonosDe = (d, movimientos) =>
   movimientos.filter((m) => m.deuda_id === d.id && m.tipo === 'gasto' && m.monto);
 
 // Lo que falta = lo que se debía en "saldo_desde" − abonos hechos desde ese momento.
-export function faltaDe(d, movimientos) {
+// Si la deuda se suma sola (ej: la psicóloga cada semana), también cuenta lo que se ha sumado.
+export function faltaDe(d, movimientos, hoy) {
+  if (hoy && esRecurrente(d)) return Math.max(0, teDebe(d, movimientos, hoy).debe);
   const desde = alMinuto(d.saldo_desde);
   const pagado = abonosDe(d, movimientos)
     .filter((m) => new Date(fechaDe(m)).getTime() >= desde)
@@ -20,25 +22,33 @@ export function faltaDe(d, movimientos) {
   return Math.max(0, Number(d.saldo || 0) - pagado);
 }
 
+// ── LO QUE SE SUMA SOLO (cada semana o cada mes) ──
+const sumarDias = (f, n) => new Date(Date.parse(f + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+// Fecha del cobro número k (0 = el primero, que es proximo_pago).
+export const fechaCargo = (d, k) => (d.frecuencia === 'semana' ? sumarDias(d.proximo_pago, 7 * k) : sumarMes(d.proximo_pago, k));
+// Una deuda tuya que crece sola (ej: sesiones con la psicóloga).
+export const esRecurrente = (d) => !!(d.frecuencia && d.cuota && d.proximo_pago);
+
 // ── TE DEBEN ──
 // Pagos que te hizo una persona que te debe (ingresos unidos a ella).
 export const pagosRecibidos = (d, movimientos) =>
   movimientos.filter((m) => m.deuda_id === d.id && m.tipo === 'ingreso' && m.monto);
 
-// Cuánto te debe hoy una persona:
-//   lo que te debía en "saldo_desde"
-// + la cuota de cada mes que ya se cumplió (desde proximo_pago, que es el primer cobro)
-// − lo que te ha pagado desde "saldo_desde".
-// Si es negativo, te pagó por adelantado.
+// Cuánto se debe hoy (te deben, o debes tú si la deuda se suma sola):
+//   lo que se debía en "saldo_desde"
+// + la cuota de cada semana/mes que ya se cumplió (desde proximo_pago, que es el primer cobro)
+// − lo pagado desde "saldo_desde".
+// Si es negativo, se pagó por adelantado. Sin frecuencia, "te deben" se suma cada mes.
 export function teDebe(d, movimientos, hoy) {
   let cobros = 0;
-  if (d.cuota && d.proximo_pago) while (cobros < 600 && sumarMes(d.proximo_pago, cobros) <= hoy) cobros++;
+  if (d.cuota && d.proximo_pago) while (cobros < 2000 && fechaCargo(d, cobros) <= hoy) cobros++;
   const desde = alMinuto(d.saldo_desde);
-  const pagado = pagosRecibidos(d, movimientos)
+  const pagos = d.tipo === 'me_deben' ? pagosRecibidos(d, movimientos) : abonosDe(d, movimientos);
+  const pagado = pagos
     .filter((m) => new Date(fechaDe(m)).getTime() >= desde)
     .reduce((s, m) => s + Number(m.monto), 0);
   const debe = Number(d.saldo || 0) + cobros * Number(d.cuota || 0) - pagado;
-  return { debe, cobros, pagado, proximo: d.cuota && d.proximo_pago ? sumarMes(d.proximo_pago, cobros) : null };
+  return { debe, cobros, pagado, proximo: d.cuota && d.proximo_pago ? fechaCargo(d, cobros) : null };
 }
 
 export const compraTerminada = (c) => c.cuotas_pagadas >= c.cuotas_total;

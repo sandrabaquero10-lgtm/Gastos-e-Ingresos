@@ -7,7 +7,7 @@ import { mesAnterior, compararMeses, detectarSuscripciones, sugerirPresupuestos 
 import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
-import { teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
+import { esRecurrente, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const raiz = $('#app');
@@ -31,6 +31,7 @@ const est = {
   preferencias: {},
   deudasListas: false,
   serviciosListos: false,
+  frecuenciaLista: false,
   planCompleto: false,
 };
 
@@ -1208,10 +1209,10 @@ async function editarPresupuestos() {
 // ── DEUDAS ──
 const catDeudas = () => est.categorias.find((c) => c.especial === 'deudas');
 const comprasDe = (d) => est.compras.filter((c) => c.deuda_id === d.id);
-const falta = (d) => faltaDe(d, movReales());
+const falta = (d) => faltaDe(d, movReales(), diaDe(new Date()));
 const servicios = () => est.deudas.filter((d) => d.tipo === 'servicio');
 const soloDeudas = () => est.deudas.filter((d) => d.tipo !== 'servicio' && d.tipo !== 'me_deben');
-const deudasActivas = () => soloDeudas().filter((d) => falta(d) > 0);
+const deudasActivas = () => soloDeudas().filter((d) => esRecurrente(d) || falta(d) > 0);
 const deuda = (id) => est.deudas.find((d) => d.id === id);
 const fmtDiaCorto = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const diaCorto = (f) => fmtDiaCorto.format(new Date(f + 'T12:00:00Z')).replace('.', '');
@@ -1228,7 +1229,7 @@ function cuandoTxt(f, servicio) {
 }
 // Deudas y servicios con fecha, ordenados. Los servicios llevan valor aproximado (promedio de tus pagos).
 const proximosPagos = () => [
-  ...deudasActivas().filter((d) => d.proximo_pago).map((d) => ({ d, fecha: d.proximo_pago, monto: d.cuota ? Math.min(d.cuota, falta(d)) : null })),
+  ...deudasActivas().filter((d) => d.proximo_pago && !esRecurrente(d)).map((d) => ({ d, fecha: d.proximo_pago, monto: d.cuota ? Math.min(d.cuota, falta(d)) : null })),
   ...servicios().filter((d) => d.proximo_pago).map((d) => ({ d, fecha: d.proximo_pago, monto: estadoServicio(d, movReales(), diaDe).monto, servicio: true, aprox: d.estimado })),
 ].sort((a, b) => a.fecha.localeCompare(b.fecha));
 const fechaPago = (p) => `${p.aprox ? '~' : ''}${diaCorto(p.fecha)} · ${cuandoTxt(p.fecha, p.servicio)}`;
@@ -1269,7 +1270,7 @@ function vistaDeudas() {
         <button class="btn btn-suave" data-accion="recargar">Ya la ejecuté</button></div>`;
   }
   const activas = deudasActivas();
-  const pagadas = soloDeudas().filter((d) => falta(d) <= 0);
+  const pagadas = soloDeudas().filter((d) => !esRecurrente(d) && falta(d) <= 0);
   const total = activas.reduce((s, d) => s + falta(d), 0);
   const delMesActual = movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)) === mesDe(new Date()));
   const abonadoMes = delMesActual.filter((m) => m.deuda_id && m.tipo === 'gasto').reduce((s, m) => s + Number(m.monto), 0);
@@ -1302,7 +1303,7 @@ function vistaDeudas() {
             <small>${fechaPago(p)}</small></div>`).join('')}</div>
       </section>` : ''}
     <div class="lista-deudas">${activas.map(tarjetaDeuda).join('')}</div>
-    ${panelPlan(activas)}
+    ${panelPlan(activas.filter((d) => !esRecurrente(d)))}
     ${pagadas.length ? `
       <section class="panel">
         <h3>🎉 Pagadas</h3>
@@ -1331,11 +1332,12 @@ function estadoCobro(d) {
 function detalleCobro(d) {
   const e = debeHoy(d);
   const partes = [];
-  if (d.cuota) partes.push(`${pesos(d.cuota)} cada mes`);
+  if (d.cuota) partes.push(`${pesos(d.cuota)} ${cadaTxt(d)}`);
   if (e.proximo) partes.push(`próximo ${diaCorto(e.proximo)}`);
   if (d.cuota && e.debe >= d.cuota) {
     const meses = Math.round(e.debe / d.cuota);
-    partes.push(`<b class="tarde">debe ${meses} ${meses === 1 ? 'mes' : 'meses'}</b>`);
+    const u = d.frecuencia === 'semana' ? ['semana', 'semanas'] : ['mes', 'meses'];
+    partes.push(`<b class="tarde">debe ${meses} ${meses === 1 ? u[0] : u[1]}</b>`);
   }
   if (!partes.length) partes.push(e.debe > 0 ? 'Sin fecha fija' : 'Ya te pagó todo 🎉');
   return partes.join(' · ');
@@ -1377,10 +1379,11 @@ async function editarMeDeben(id, pre = {}) {
       <label class="campo-monto">¿Cuánto te debe hoy?${campoPesos('debe', e ? Math.max(0, e.debe) : 0)}</label>
       <p class="ayuda">${pre.despuesDe ? `Escribe lo que te debe <b>después</b> de este pago de ${pesos(pre.despuesDe)}. ` : ''}Sin contar el próximo pago (ese la app lo suma sola cuando llegue la fecha).</p>
       <div class="dos">
-        <label class="campo-monto">¿Te paga cada mes? <small class="ayuda">(opcional)</small>${campoPesos('cuota', d?.cuota)}</label>
+        <label class="campo-monto">¿Te paga una cuota fija? <small class="ayuda">(opcional)</small>${campoPesos('cuota', d?.cuota)}</label>
         <label>Próximo pago<input name="proximo_pago" type="date" value="${e?.proximo || ''}"></label>
       </div>
-      <p class="ayuda">💡 Si pones cuánto te paga cada mes, el día del pago la app le suma esa cuota a lo que te debe. Si te paga dos meses juntos, se restan los dos.</p>
+      ${est.frecuenciaLista ? `<label>¿Cada cuánto?<select name="frecuencia"><option value="mes" ${d?.frecuencia !== 'semana' ? 'selected' : ''}>Cada mes</option><option value="semana" ${d?.frecuencia === 'semana' ? 'selected' : ''}>Cada semana</option></select></label>` : ''}
+      <p class="ayuda">💡 Si pones una cuota, el día del pago la app le suma esa cuota a lo que te debe. Si te paga dos juntas, se restan las dos.</p>
       <label>Cómo aparece en el SMS del banco <small class="ayuda">(opcional, separado por comas)</small>
         <input name="claves" placeholder="Ej: DANIEL" value="${esc((d?.claves || []).join(', '))}"></label>
       ${pagos.length ? `<details class="original-det" open><summary>Pagos que te ha hecho (${pagos.length})</summary>
@@ -1399,6 +1402,7 @@ async function editarMeDeben(id, pre = {}) {
     aviso('Eliminado'); pintar(); return null;
   }
   const debe = aNumero(r.debe), cuota = aNumero(r.cuota) || null;
+  const frecuencia = cuota ? r.frecuencia || 'mes' : null;
   let proximo = r.proximo_pago || null;
   if (cuota && !proximo) proximo = sumarMes(hoy);
   if (!cuota) proximo = null;
@@ -1406,9 +1410,11 @@ async function editarMeDeben(id, pre = {}) {
   const datos = { nombre: r.nombre.trim(), tipo: 'me_deben', icono: '🤝',
     claves: claves.length ? claves : [normalizarClave(r.nombre).split(' ')[0]].filter(Boolean) };
   // Si cambió lo que debe, la cuota o la fecha: nuevo punto de partida desde ahora.
-  if (!d || debe !== Math.max(0, e.debe) || cuota !== (Number(d.cuota) || null) || proximo !== e.proximo) {
+  if (!d || debe !== Math.max(0, e.debe) || cuota !== (Number(d.cuota) || null) || proximo !== e.proximo
+      || (est.frecuenciaLista && frecuencia !== (d.frecuencia || (d.cuota ? 'mes' : null)))) {
     const ahora = new Date(); ahora.setSeconds(0, 0);
     Object.assign(datos, { saldo: debe, saldo_desde: ahora.toISOString(), cuota, proximo_pago: proximo });
+    if (est.frecuenciaLista) datos.frecuencia = frecuencia;
   }
   let x = d;
   if (d) Object.assign(d, await est.datos.actualizarDeuda(d.id, datos));
@@ -1554,7 +1560,30 @@ async function editarServicio(id) {
   pintar();
 }
 
+const cadaTxt = (d) => (d.frecuencia === 'semana' ? 'cada semana' : 'cada mes');
+// Deuda que se suma sola (ej: psicóloga cada semana).
+function tarjetaRecurrente(d) {
+  const e = teDebe(d, movReales(), diaDe(new Date()));
+  const ultimo = abonosDe(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)))[0];
+  const veces = e.debe > 0 ? Math.round(e.debe / d.cuota) : 0;
+  const unidad = d.frecuencia === 'semana' ? ['semana', 'semanas'] : ['mes', 'meses'];
+  return `
+    <article class="deuda">
+      <button class="deuda-cab" data-accion="editar-deuda" data-id="${d.id}">
+        <span class="deuda-ico">${esc(d.icono || '👤')}</span>
+        <span class="deuda-nombre"><b>${esc(d.nombre)}</b>
+          <small>Se suman ${pesos(d.cuota)} ${cadaTxt(d)} · próxima: ${diaCorto(e.proximo)}</small></span>
+        <span class="deuda-falta"><small>${e.debe < 0 ? 'Adelantaste' : 'Le debes'}</small><b>${pesos(Math.abs(e.debe))}</b></span>
+      </button>
+      <p class="deuda-meta">${e.debe <= 0 ? '✓ Estás al día' : `<b class="${veces >= 2 ? 'tarde' : ''}">${veces} ${veces === 1 ? unidad[0] : unidad[1]} sin pagar</b>`}</p>
+      <div class="deuda-pie"><span></span>
+        <span class="ayuda">${ultimo ? `Último pago: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin pagos todavía'}</span>
+      </div>
+    </article>`;
+}
+
 function tarjetaDeuda(d) {
+  if (esRecurrente(d)) return tarjetaRecurrente(d);
   const f = falta(d);
   const pagado = Math.max(0, Number(d.saldo) - f);
   const pct = d.saldo > 0 ? Math.min(100, (pagado / d.saldo) * 100) : 0;
@@ -1690,6 +1719,12 @@ async function trasAbono(m, d, sumar = []) {
   const clave = m.origen === 'sms' ? normalizarClave(m.contraparte) : '';
   if (clave && !sugerirDeuda(m.contraparte, [d])) cambios.claves = [...(d.claves || []), clave];
   const quedan = falta(d);
+  if (esRecurrente(d)) {
+    // La fecha de una deuda que se suma sola no se mueve: es el punto de partida de los cobros.
+    if (Object.keys(cambios).length) Object.assign(d, await est.datos.actualizarDeuda(d.id, cambios));
+    aviso(quedan <= 0 ? `🎉 Quedaste al día con ${d.nombre}` : `Pago guardado · todavía le debes ${pesos(quedan)} a ${d.nombre}`);
+    return pintar();
+  }
   const sigue = siguientePago(d.proximo_pago, fechaMov(m));
   if (quedan <= 0 || (comprasDe(d).length && comprasDe(d).every(compraTerminada))) cambios.proximo_pago = null;
   else if (sigue !== d.proximo_pago) cambios.proximo_pago = sigue;
@@ -1709,9 +1744,17 @@ function formatearPesos(d) {
   }));
 }
 
+const selectorFrecuencia = (valor, sinOpcion) => !est.frecuenciaLista ? '' : `
+  <label>¿Se suma sola?<select name="frecuencia" class="sel-frecuencia">
+    ${sinOpcion ? `<option value="">${sinOpcion}</option>` : ''}
+    <option value="semana" ${valor === 'semana' ? 'selected' : ''}>Cada semana</option>
+    <option value="mes" ${valor === 'mes' ? 'selected' : ''}>Cada mes</option>
+  </select></label>`;
+
 async function editarDeuda(id) {
   const d = id ? deuda(id) : null;
   const f = d ? falta(d) : 0;
+  const rec = d && esRecurrente(d) ? teDebe(d, movReales(), diaDe(new Date())) : null;
   const promesa = dialogo({
     titulo: d ? 'Editar deuda' : 'Nueva deuda',
     cuerpo: `
@@ -1719,12 +1762,14 @@ async function editarDeuda(id) {
         <button type="button" data-v="entidad">🛍️ Entidad (Addi, banco…)</button><button type="button" data-v="persona">👤 Persona</button>
       </div>
       <label>Nombre<input name="nombre" required placeholder="Ej: Addi, Juan…" value="${esc(d?.nombre || '')}"></label>
-      <label class="campo-monto">¿Cuánto debes hoy?${campoPesos('falta', f, 'required')}</label>
+      <label class="campo-monto">¿Cuánto debes hoy?${campoPesos('falta', f)}</label>
       ${d ? '<p class="ayuda">Si no coincide con lo que dice la app de la entidad, cámbialo aquí: desde hoy la app sigue restando tus abonos.</p>' : ''}
+      ${selectorFrecuencia(d?.frecuencia, 'No, es una deuda normal')}
       <div class="dos">
-        <label class="campo-monto">Cuota (opcional)${campoPesos('cuota', d?.cuota)}</label>
-        <label>Próximo pago<input name="proximo_pago" type="date" value="${d?.proximo_pago || ''}"></label>
+        <label class="campo-monto"><span class="et-cuota">Cuota (opcional)</span>${campoPesos('cuota', d?.cuota)}</label>
+        <label><span class="et-fecha">Próximo pago</span><input name="proximo_pago" type="date" value="${rec ? rec.proximo : d?.proximo_pago || ''}"></label>
       </div>
+      <p class="ayuda ayuda-frecuencia" hidden>💡 Ese día (y luego ${'<span class="cada">cada semana</span>'}) la app le suma ese valor a lo que debes. Cuando le pagues, se resta. En "¿Cuánto debes hoy?" pon lo que ya debes sin contar la próxima.</p>
       <label>Cómo aparece en el SMS del banco <small class="ayuda">(opcional, separado por comas)</small>
         <input name="claves" placeholder="Ej: ADDI" value="${esc((d?.claves || []).join(', '))}"></label>
       <p class="ayuda">💡 Cuando llegue un pago con ese nombre, la Bandeja te preguntará si es abono a esta deuda.</p>`,
@@ -1738,7 +1783,16 @@ async function editarDeuda(id) {
   };
   dl.querySelector('#dd-tipo').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { tipo = b.dataset.v; pintarTipo(); } });
   dl._recoger = () => ({ tipo });
-  formatearPesos(dl); pintarTipo();
+  const selF = dl.querySelector('.sel-frecuencia');
+  const pintarFrec = () => {
+    const fr = selF?.value || '';
+    dl.querySelector('.et-cuota').textContent = fr ? 'Valor que se suma (ej: cada sesión)' : 'Cuota (opcional)';
+    dl.querySelector('.et-fecha').textContent = fr ? 'Próxima vez que se suma' : 'Próximo pago';
+    dl.querySelector('.ayuda-frecuencia').hidden = !fr;
+    dl.querySelector('.ayuda-frecuencia .cada').textContent = fr === 'mes' ? 'cada mes' : 'cada semana';
+  };
+  selF?.addEventListener('change', pintarFrec);
+  formatearPesos(dl); pintarTipo(); pintarFrec();
   const r = await promesa;
   if (!r) return;
   if (r.__peligro) {
@@ -1750,12 +1804,19 @@ async function editarDeuda(id) {
     aviso('Deuda eliminada'); return pintar();
   }
   const nueva = aNumero(r.falta);
+  const frecuencia = r.frecuencia || null;
   const datos = {
-    nombre: r.nombre.trim(), tipo: r.tipo, icono: r.tipo === 'persona' ? '👤' : '🛍️',
+    nombre: r.nombre.trim(), tipo: r.tipo, icono: d?.icono && d.icono !== '👤' && d.icono !== '🛍️' ? d.icono : r.tipo === 'persona' ? '👤' : '🛍️',
     cuota: aNumero(r.cuota) || null, proximo_pago: r.proximo_pago || null,
     claves: r.claves.split(',').map((k) => normalizarClave(k)).filter(Boolean),
   };
-  if (!d || nueva !== f) {
+  if (est.frecuenciaLista) datos.frecuencia = frecuencia;
+  if (frecuencia && !datos.cuota) return aviso('Escribe el valor que se suma (ej: lo de cada sesión)', 'error');
+  if (frecuencia && !datos.proximo_pago) datos.proximo_pago = diaDe(new Date());
+  // Si se suma sola y cambió el valor, la frecuencia o la fecha: nuevo punto de partida (la fecha es el primer cobro).
+  const cambioRec = (frecuencia || d?.frecuencia) && (!d || frecuencia !== (d.frecuencia || null) || datos.cuota !== (Number(d.cuota) || null) || datos.proximo_pago !== (rec ? rec.proximo : d.proximo_pago));
+  if (d && rec && !cambioRec) delete datos.proximo_pago; // se queda la fecha de partida guardada
+  if (!d || nueva !== f || cambioRec) {
     // Nuevo punto de partida: desde ahora se debe "nueva" y se restan los abonos que vengan.
     const ahora = new Date(); ahora.setSeconds(0, 0);
     Object.assign(datos, { saldo: nueva, saldo_desde: ahora.toISOString() });
@@ -2163,7 +2224,7 @@ async function abrirEditor(m) {
       ${catCobros() && meDeben().length ? `<label id="ed-cobro-caja">🤝 ¿Es un pago de alguien que te debe?<select name="cobro_id" id="ed-cobro"><option value="">No</option>${meDeben()
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       ${soloDeudas().length ? `<label id="ed-deuda-caja">💳 ¿Es abono a una deuda?<select name="deuda_id" id="ed-deuda"><option value="">No</option>${soloDeudas()
-        .filter((d) => falta(d) > 0 || d.id === base.deuda_id)
+        .filter((d) => esRecurrente(d) || falta(d) > 0 || d.id === base.deuda_id)
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       <label>Nota (opcional)<input name="nota" placeholder="¿De qué fue?" value="${esc(base.nota || '')}"></label>
       ${base.texto_original ? `<details class="original-det"><summary>Mensaje original</summary><p class="texto-sms">${esc(base.texto_original)}</p></details>` : ''}`,
