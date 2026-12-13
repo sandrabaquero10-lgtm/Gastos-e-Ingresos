@@ -39,16 +39,18 @@ export const pagosRecibidos = (d, movimientos) =>
 // + la cuota de cada semana/mes que ya se cumplió (desde proximo_pago, que es el primer cobro)
 // − lo pagado desde "saldo_desde".
 // Si es negativo, se pagó por adelantado. Sin frecuencia, "te deben" se suma cada mes.
-export function teDebe(d, movimientos, hoy) {
+// Con "citas" (fechas ISO de Google Calendar): se suma la cuota por cada cita desde "saldo_desde" hasta hoy.
+export function teDebe(d, movimientos, hoy, citas = null) {
   let cobros = 0;
-  if (d.cuota && d.proximo_pago) while (cobros < 2000 && fechaCargo(d, cobros) <= hoy) cobros++;
   const desde = alMinuto(d.saldo_desde);
+  if (citas) cobros = citas.filter((c) => Date.parse(c) >= desde && c.slice(0, 10) <= hoy).length;
+  else if (d.cuota && d.proximo_pago) while (cobros < 2000 && fechaCargo(d, cobros) <= hoy) cobros++;
   const pagos = d.tipo === 'me_deben' ? pagosRecibidos(d, movimientos) : abonosDe(d, movimientos);
   const pagado = pagos
     .filter((m) => new Date(fechaDe(m)).getTime() >= desde)
     .reduce((s, m) => s + Number(m.monto), 0);
   const debe = Number(d.saldo || 0) + cobros * Number(d.cuota || 0) - pagado;
-  return { debe, cobros, pagado, proximo: d.cuota && d.proximo_pago ? fechaCargo(d, cobros) : null };
+  return { debe, cobros, pagado, proximo: !citas && d.cuota && d.proximo_pago ? fechaCargo(d, cobros) : null };
 }
 
 export const compraTerminada = (c) => c.cuotas_pagadas >= c.cuotas_total;

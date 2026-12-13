@@ -6,6 +6,7 @@ import { leerMensaje, normalizarClave, sugerir } from './lector.js';
 import { mesAnterior, compararMeses, detectarSuscripciones, sugerirPresupuestos } from './analisis.js';
 import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
+import { ALCANCE_CALENDARIO, buscarCitas } from './calendario.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 import { esRecurrente, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
@@ -409,6 +410,7 @@ raiz.addEventListener('click', async (e) => {
     'elegir-cobro': () => elegirCobro(id),
     cobrar: () => cobrar(id, Number(b.dataset.deuda)),
     'nuevo-me-deben': () => editarMeDeben(null),
+    'revisar-calendario': () => revisarCalendario(Number(id)),
     'editar-me-deben': () => editarMeDeben(Number(id)),
     'nueva-deuda': () => editarDeuda(null),
     'nuevo-servicio': () => editarServicio(null),
@@ -1209,10 +1211,15 @@ async function editarPresupuestos() {
 // ── DEUDAS ──
 const catDeudas = () => est.categorias.find((c) => c.especial === 'deudas');
 const comprasDe = (d) => est.compras.filter((c) => c.deuda_id === d.id);
-const falta = (d) => faltaDe(d, movReales(), diaDe(new Date()));
+const calendarios = () => est.preferencias.calendario || {};
+const citasDe = (d) => calendarios()[d.id] || null; // deuda que suma por cada cita de Google Calendar
+const seSuma = (d) => esRecurrente(d) || !!citasDe(d);
+const estadoSuma = (d) => teDebe(d, movReales(), diaDe(new Date()), citasDe(d) ? citasDe(d).citas.map((c) => c.inicio) : null);
+const falta = (d) => (citasDe(d) ? Math.max(0, estadoSuma(d).debe) : faltaDe(d, movReales(), diaDe(new Date())));
+async function guardarCalendarios(obj) { await est.datos.guardarPreferencia('calendario', obj); est.preferencias.calendario = obj; }
 const servicios = () => est.deudas.filter((d) => d.tipo === 'servicio');
 const soloDeudas = () => est.deudas.filter((d) => d.tipo !== 'servicio' && d.tipo !== 'me_deben');
-const deudasActivas = () => soloDeudas().filter((d) => esRecurrente(d) || falta(d) > 0);
+const deudasActivas = () => soloDeudas().filter((d) => seSuma(d) || falta(d) > 0);
 const deuda = (id) => est.deudas.find((d) => d.id === id);
 const fmtDiaCorto = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const diaCorto = (f) => fmtDiaCorto.format(new Date(f + 'T12:00:00Z')).replace('.', '');
@@ -1229,7 +1236,7 @@ function cuandoTxt(f, servicio) {
 }
 // Deudas y servicios con fecha, ordenados. Los servicios llevan valor aproximado (promedio de tus pagos).
 const proximosPagos = () => [
-  ...deudasActivas().filter((d) => d.proximo_pago && !esRecurrente(d)).map((d) => ({ d, fecha: d.proximo_pago, monto: d.cuota ? Math.min(d.cuota, falta(d)) : null })),
+  ...deudasActivas().filter((d) => d.proximo_pago && !seSuma(d)).map((d) => ({ d, fecha: d.proximo_pago, monto: d.cuota ? Math.min(d.cuota, falta(d)) : null })),
   ...servicios().filter((d) => d.proximo_pago).map((d) => ({ d, fecha: d.proximo_pago, monto: estadoServicio(d, movReales(), diaDe).monto, servicio: true, aprox: d.estimado })),
 ].sort((a, b) => a.fecha.localeCompare(b.fecha));
 const fechaPago = (p) => `${p.aprox ? '~' : ''}${diaCorto(p.fecha)} · ${cuandoTxt(p.fecha, p.servicio)}`;
@@ -1270,7 +1277,7 @@ function vistaDeudas() {
         <button class="btn btn-suave" data-accion="recargar">Ya la ejecuté</button></div>`;
   }
   const activas = deudasActivas();
-  const pagadas = soloDeudas().filter((d) => !esRecurrente(d) && falta(d) <= 0);
+  const pagadas = soloDeudas().filter((d) => !seSuma(d) && falta(d) <= 0);
   const total = activas.reduce((s, d) => s + falta(d), 0);
   const delMesActual = movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)) === mesDe(new Date()));
   const abonadoMes = delMesActual.filter((m) => m.deuda_id && m.tipo === 'gasto').reduce((s, m) => s + Number(m.monto), 0);
@@ -1303,7 +1310,7 @@ function vistaDeudas() {
             <small>${fechaPago(p)}</small></div>`).join('')}</div>
       </section>` : ''}
     <div class="lista-deudas">${activas.map(tarjetaDeuda).join('')}</div>
-    ${panelPlan(activas.filter((d) => !esRecurrente(d)))}
+    ${panelPlan(activas.filter((d) => !seSuma(d)))}
     ${pagadas.length ? `
       <section class="panel">
         <h3>🎉 Pagadas</h3>
@@ -1563,19 +1570,28 @@ async function editarServicio(id) {
 const cadaTxt = (d) => (d.frecuencia === 'semana' ? 'cada semana' : 'cada mes');
 // Deuda que se suma sola (ej: psicóloga cada semana).
 function tarjetaRecurrente(d) {
-  const e = teDebe(d, movReales(), diaDe(new Date()));
+  const e = estadoSuma(d);
+  const cal = citasDe(d);
+  const hoy = diaDe(new Date());
   const ultimo = abonosDe(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)))[0];
   const veces = e.debe > 0 ? Math.round(e.debe / d.cuota) : 0;
-  const unidad = d.frecuencia === 'semana' ? ['semana', 'semanas'] : ['mes', 'meses'];
+  const unidad = cal ? ['sesión', 'sesiones'] : d.frecuencia === 'semana' ? ['semana', 'semanas'] : ['mes', 'meses'];
+  const proxima = cal ? cal.citas.map((c) => c.inicio.slice(0, 10)).find((f) => f > hoy) : e.proximo;
+  const revisado = cal?.revisado ? diasDesde(cal.revisado) : null;
   return `
     <article class="deuda">
       <button class="deuda-cab" data-accion="editar-deuda" data-id="${d.id}">
         <span class="deuda-ico">${esc(d.icono || '👤')}</span>
         <span class="deuda-nombre"><b>${esc(d.nombre)}</b>
-          <small>Se suman ${pesos(d.cuota)} ${cadaTxt(d)} · próxima: ${diaCorto(e.proximo)}</small></span>
+          <small>Se suman ${pesos(d.cuota)} ${cal ? 'por cada cita' : cadaTxt(d)}${proxima ? ` · próxima: ${diaCorto(proxima)}` : ''}</small></span>
         <span class="deuda-falta"><small>${e.debe < 0 ? 'Adelantaste' : 'Le debes'}</small><b>${pesos(Math.abs(e.debe))}</b></span>
       </button>
       <p class="deuda-meta">${e.debe <= 0 ? '✓ Estás al día' : `<b class="${veces >= 2 ? 'tarde' : ''}">${veces} ${veces === 1 ? unidad[0] : unidad[1]} sin pagar</b>`}</p>
+      ${cal ? `
+        <div class="calendario-fila">
+          <button class="btn btn-suave btn-chico" data-accion="revisar-calendario" data-id="${d.id}">🔄 Revisar calendario</button>
+          <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca «${esc(cal.palabra)}»</small>
+        </div>` : ''}
       <div class="deuda-pie"><span></span>
         <span class="ayuda">${ultimo ? `Último pago: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin pagos todavía'}</span>
       </div>
@@ -1583,7 +1599,7 @@ function tarjetaRecurrente(d) {
 }
 
 function tarjetaDeuda(d) {
-  if (esRecurrente(d)) return tarjetaRecurrente(d);
+  if (seSuma(d)) return tarjetaRecurrente(d);
   const f = falta(d);
   const pagado = Math.max(0, Number(d.saldo) - f);
   const pct = d.saldo > 0 ? Math.min(100, (pagado / d.saldo) * 100) : 0;
@@ -1719,7 +1735,7 @@ async function trasAbono(m, d, sumar = []) {
   const clave = m.origen === 'sms' ? normalizarClave(m.contraparte) : '';
   if (clave && !sugerirDeuda(m.contraparte, [d])) cambios.claves = [...(d.claves || []), clave];
   const quedan = falta(d);
-  if (esRecurrente(d)) {
+  if (seSuma(d)) {
     // La fecha de una deuda que se suma sola no se mueve: es el punto de partida de los cobros.
     if (Object.keys(cambios).length) Object.assign(d, await est.datos.actualizarDeuda(d.id, cambios));
     aviso(quedan <= 0 ? `🎉 Quedaste al día con ${d.nombre}` : `Pago guardado · todavía le debes ${pesos(quedan)} a ${d.nombre}`);
@@ -1744,11 +1760,13 @@ function formatearPesos(d) {
   }));
 }
 
-const selectorFrecuencia = (valor, sinOpcion) => !est.frecuenciaLista ? '' : `
+const selectorFrecuencia = (valor, sinOpcion) => !est.frecuenciaLista && !GOOGLE_CLIENT_ID ? '' : `
   <label>¿Se suma sola?<select name="frecuencia" class="sel-frecuencia">
     ${sinOpcion ? `<option value="">${sinOpcion}</option>` : ''}
+    ${GOOGLE_CLIENT_ID ? `<option value="calendario" ${valor === 'calendario' ? 'selected' : ''}>Por cada cita en mi Google Calendar</option>` : ''}
+    ${est.frecuenciaLista ? `
     <option value="semana" ${valor === 'semana' ? 'selected' : ''}>Cada semana</option>
-    <option value="mes" ${valor === 'mes' ? 'selected' : ''}>Cada mes</option>
+    <option value="mes" ${valor === 'mes' ? 'selected' : ''}>Cada mes</option>` : ''}
   </select></label>`;
 
 async function editarDeuda(id) {
@@ -1764,10 +1782,12 @@ async function editarDeuda(id) {
       <label>Nombre<input name="nombre" required placeholder="Ej: Addi, Juan…" value="${esc(d?.nombre || '')}"></label>
       <label class="campo-monto">¿Cuánto debes hoy?${campoPesos('falta', f)}</label>
       ${d ? '<p class="ayuda">Si no coincide con lo que dice la app de la entidad, cámbialo aquí: desde hoy la app sigue restando tus abonos.</p>' : ''}
-      ${selectorFrecuencia(d?.frecuencia, 'No, es una deuda normal')}
+      ${selectorFrecuencia(d && citasDe(d) ? 'calendario' : d?.frecuencia, 'No, es una deuda normal')}
+      <label class="campo-palabra" hidden>Palabra que tiene la cita en tu calendario
+        <input name="palabra" placeholder="Ej: psicología, o el nombre de ella" value="${esc(d && citasDe(d) ? citasDe(d).palabra : '')}"></label>
       <div class="dos">
         <label class="campo-monto"><span class="et-cuota">Cuota (opcional)</span>${campoPesos('cuota', d?.cuota)}</label>
-        <label><span class="et-fecha">Próximo pago</span><input name="proximo_pago" type="date" value="${rec ? rec.proximo : d?.proximo_pago || ''}"></label>
+        <label class="campo-fecha"><span class="et-fecha">Próximo pago</span><input name="proximo_pago" type="date" value="${rec ? rec.proximo : d?.proximo_pago || ''}"></label>
       </div>
       <p class="ayuda ayuda-frecuencia" hidden>💡 Ese día (y luego ${'<span class="cada">cada semana</span>'}) la app le suma ese valor a lo que debes. Cuando le pagues, se resta. En "¿Cuánto debes hoy?" pon lo que ya debes sin contar la próxima.</p>
       <label>Cómo aparece en el SMS del banco <small class="ayuda">(opcional, separado por comas)</small>
@@ -1784,12 +1804,21 @@ async function editarDeuda(id) {
   dl.querySelector('#dd-tipo').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { tipo = b.dataset.v; pintarTipo(); } });
   dl._recoger = () => ({ tipo });
   const selF = dl.querySelector('.sel-frecuencia');
+  const ayudaNormal = dl.querySelector('.ayuda-frecuencia').innerHTML;
   const pintarFrec = () => {
     const fr = selF?.value || '';
-    dl.querySelector('.et-cuota').textContent = fr ? 'Valor que se suma (ej: cada sesión)' : 'Cuota (opcional)';
+    const cal = fr === 'calendario';
+    dl.querySelector('.et-cuota').textContent = cal ? 'Valor de cada cita' : fr ? 'Valor que se suma (ej: cada sesión)' : 'Cuota (opcional)';
     dl.querySelector('.et-fecha').textContent = fr ? 'Próxima vez que se suma' : 'Próximo pago';
-    dl.querySelector('.ayuda-frecuencia').hidden = !fr;
-    dl.querySelector('.ayuda-frecuencia .cada').textContent = fr === 'mes' ? 'cada mes' : 'cada semana';
+    dl.querySelector('.campo-fecha').hidden = cal;
+    dl.querySelector('.campo-palabra').hidden = !cal;
+    dl.querySelector('.campo-palabra input').required = cal;
+    const ay = dl.querySelector('.ayuda-frecuencia');
+    ay.hidden = !fr;
+    ay.innerHTML = cal
+      ? '💡 Cada vez que pase una cita de tu Google Calendar con esa palabra, la app suma ese valor a lo que debes (solo las citas desde hoy). Las canceladas no cuentan. En "¿Cuánto debes hoy?" pon lo que ya debes.'
+      : ayudaNormal;
+    if (!cal && fr) ay.querySelector('.cada').textContent = fr === 'mes' ? 'cada mes' : 'cada semana';
   };
   selF?.addEventListener('change', pintarFrec);
   formatearPesos(dl); pintarTipo(); pintarFrec();
@@ -1804,29 +1833,61 @@ async function editarDeuda(id) {
     aviso('Deuda eliminada'); return pintar();
   }
   const nueva = aNumero(r.falta);
-  const frecuencia = r.frecuencia || null;
+  const porCitas = r.frecuencia === 'calendario';
+  const calAntes = d ? citasDe(d) : null;
+  const frecuencia = porCitas ? null : r.frecuencia || null;
   const datos = {
     nombre: r.nombre.trim(), tipo: r.tipo, icono: d?.icono && d.icono !== '👤' && d.icono !== '🛍️' ? d.icono : r.tipo === 'persona' ? '👤' : '🛍️',
     cuota: aNumero(r.cuota) || null, proximo_pago: r.proximo_pago || null,
     claves: r.claves.split(',').map((k) => normalizarClave(k)).filter(Boolean),
   };
   if (est.frecuenciaLista) datos.frecuencia = frecuencia;
-  if (frecuencia && !datos.cuota) return aviso('Escribe el valor que se suma (ej: lo de cada sesión)', 'error');
+  if ((frecuencia || porCitas) && !datos.cuota) return aviso('Escribe el valor que se suma (ej: lo de cada sesión)', 'error');
+  if (porCitas) datos.proximo_pago = null;
   if (frecuencia && !datos.proximo_pago) datos.proximo_pago = diaDe(new Date());
   // Si se suma sola y cambió el valor, la frecuencia o la fecha: nuevo punto de partida (la fecha es el primer cobro).
   const cambioRec = (frecuencia || d?.frecuencia) && (!d || frecuencia !== (d.frecuencia || null) || datos.cuota !== (Number(d.cuota) || null) || datos.proximo_pago !== (rec ? rec.proximo : d.proximo_pago));
   if (d && rec && !cambioRec) delete datos.proximo_pago; // se queda la fecha de partida guardada
-  if (!d || nueva !== f || cambioRec) {
+  const cambioCitas = porCitas && (!calAntes || datos.cuota !== (Number(d.cuota) || null));
+  if (!d || nueva !== f || cambioRec || cambioCitas || (calAntes && !porCitas)) {
     // Nuevo punto de partida: desde ahora se debe "nueva" y se restan los abonos que vengan.
     const ahora = new Date(); ahora.setSeconds(0, 0);
     Object.assign(datos, { saldo: nueva, saldo_desde: ahora.toISOString() });
   }
   if (!d && !datos.claves.length && datos.tipo === 'entidad') datos.claves = [normalizarClave(datos.nombre)].filter(Boolean);
   if (!d && !datos.claves.length && datos.tipo === 'persona') datos.claves = [normalizarClave(datos.nombre).split(' ')[0]].filter(Boolean);
+  let x = d;
   if (d) Object.assign(d, await est.datos.actualizarDeuda(d.id, datos));
-  else est.deudas.push(await est.datos.crearDeuda({ ...datos, orden: est.deudas.length + 1 }));
-  aviso(d ? 'Deuda actualizada' : 'Deuda agregada');
+  else { x = await est.datos.crearDeuda({ ...datos, orden: est.deudas.length + 1 }); est.deudas.push(x); }
+  if (porCitas) {
+    const palabra = r.palabra.trim();
+    const mismas = calAntes && normalizarClave(calAntes.palabra) === normalizarClave(palabra);
+    await guardarCalendarios({ ...calendarios(), [x.id]: { palabra, citas: mismas ? calAntes.citas : [], revisado: mismas ? calAntes.revisado : null } });
+  } else if (calAntes) {
+    const resto = { ...calendarios() }; delete resto[x.id]; await guardarCalendarios(resto);
+  }
+  aviso(porCitas && !(calAntes && calAntes.revisado) ? 'Listo. Ahora toca "🔄 Revisar calendario"' : d ? 'Deuda actualizada' : 'Deuda agregada');
   pintar();
+}
+
+// Lee las citas de Google Calendar y cuenta las que ya pasaron.
+async function revisarCalendario(id) {
+  const d = deuda(id);
+  const cal = citasDe(d);
+  // Primero el permiso (justo después del toque, para que el celular no bloquee la ventana de Google).
+  const token = await pedirPermiso(GOOGLE_CLIENT_ID, ALCANCE_CALENDARIO);
+  cargando('Revisando tu calendario…');
+  let citas;
+  try {
+    const desde = new Date(d.saldo_desde); desde.setHours(0, 0, 0, 0);
+    citas = await buscarCitas(token, cal.palabra, desde.toISOString(), new Date(Date.now() + 90 * 864e5).toISOString());
+  } finally { cargando(null); }
+  await guardarCalendarios({ ...calendarios(), [d.id]: { ...cal, citas: citas.map(({ id: cid, inicio }) => ({ id: cid, inicio })), revisado: new Date().toISOString() } });
+  const e = estadoSuma(d);
+  aviso(e.cobros
+    ? `📅 ${e.cobros} ${e.cobros === 1 ? 'cita' : 'citas'} desde que la agregaste · le debes ${pesos(Math.max(0, e.debe))}`
+    : `📅 No hay citas con «${cal.palabra}» que ya hayan pasado. Le debes ${pesos(Math.max(0, e.debe))}`);
+  pintar(true);
 }
 
 async function editarCompra(id, deudaId) {
@@ -2224,7 +2285,7 @@ async function abrirEditor(m) {
       ${catCobros() && meDeben().length ? `<label id="ed-cobro-caja">🤝 ¿Es un pago de alguien que te debe?<select name="cobro_id" id="ed-cobro"><option value="">No</option>${meDeben()
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       ${soloDeudas().length ? `<label id="ed-deuda-caja">💳 ¿Es abono a una deuda?<select name="deuda_id" id="ed-deuda"><option value="">No</option>${soloDeudas()
-        .filter((d) => esRecurrente(d) || falta(d) > 0 || d.id === base.deuda_id)
+        .filter((d) => seSuma(d) || falta(d) > 0 || d.id === base.deuda_id)
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       <label>Nota (opcional)<input name="nota" placeholder="¿De qué fue?" value="${esc(base.nota || '')}"></label>
       ${base.texto_original ? `<details class="original-det"><summary>Mensaje original</summary><p class="texto-sms">${esc(base.texto_original)}</p></details>` : ''}`,

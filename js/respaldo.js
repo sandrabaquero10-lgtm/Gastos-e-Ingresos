@@ -67,12 +67,12 @@ function cargarGoogle() {
 export const prepararGoogle = (clientId) => (clientId ? cargarGoogle().catch(() => {}) : Promise.resolve());
 
 // Pide permiso a Google (la primera vez sale la ventanita de tu cuenta de Google).
-export async function pedirPermiso(clientId) {
+export async function pedirPermiso(clientId, alcance = ALCANCE) {
   await cargarGoogle();
   return new Promise((ok, falla) => {
     const cliente = window.google.accounts.oauth2.initTokenClient({
       client_id: clientId,
-      scope: ALCANCE,
+      scope: alcance,
       callback: (r) => (r.error ? falla(new Error('Google no dio permiso: ' + r.error)) : ok(r.access_token)),
       error_callback: (e) => falla(new Error(e?.type === 'popup_closed' ? 'Cerraste la ventana de Google.' : 'No se pudo conectar con Google.')),
     });

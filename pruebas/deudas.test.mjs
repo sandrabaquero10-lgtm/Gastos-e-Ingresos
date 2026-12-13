@@ -79,5 +79,13 @@ igual(serviciosNuevos([{ tipo: 'gasto', categoria_id: 4, contraparte: 'Empocalda
   igual(faltaDe(psico, [abono('2026-12-31T20:00:00Z', 160000)], '2027-01-01'), 80000, 'pagó dos sesiones');
   igual(faltaDe({ ...psico, frecuencia: null, saldo: 50000 }, [], '2027-01-01'), 50000, 'sin frecuencia no se suma');
 }
+// ── Por cada cita del calendario ──
+{
+  const psico = { id: 7, tipo: 'persona', saldo: 50000, saldo_desde: '2026-12-13T15:00:00Z', cuota: 50000 };
+  const citas = ['2026-12-10T15:00:00-05:00', '2026-12-15T17:00:00-05:00', '2026-12-19T09:00:00-05:00', '2026-12-30T10:00:00-05:00'];
+  igual(teDebe(psico, [], '2026-12-20', citas).cobros, 2, 'cuenta solo las citas desde la base hasta hoy');
+  igual(teDebe(psico, [{ deuda_id: 7, tipo: 'gasto', monto: 100000, fecha: '2026-12-20T12:00:00Z' }], '2026-12-20', citas).debe, 50000, 'resta pagos');
+  igual(teDebe(psico, [], '2026-12-20', []).debe, 50000, 'sin citas queda la base');
+}
 console.log(`${ok} bien, ${mal} mal`);
 process.exit(mal ? 1 : 0);
