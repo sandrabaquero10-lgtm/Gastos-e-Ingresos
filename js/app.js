@@ -8,7 +8,7 @@ import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
 import { ALCANCE_CALENDARIO, buscarCitas } from './calendario.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
-import { esRecurrente, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
+import { esRecurrente, fechaCargo, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const raiz = $('#app');
@@ -1237,6 +1237,7 @@ function cuandoTxt(f, servicio) {
 // Deudas y servicios con fecha, ordenados. Los servicios llevan valor aproximado (promedio de tus pagos).
 const proximosPagos = () => [
   ...deudasActivas().filter((d) => d.proximo_pago && !seSuma(d)).map((d) => ({ d, fecha: d.proximo_pago, monto: d.cuota ? Math.min(d.cuota, falta(d)) : null })),
+  ...deudasActivas().filter(seSuma).map((d) => ({ d, fecha: proximaDe(d), monto: Number(d.cuota) || null })).filter((p) => p.fecha),
   ...servicios().filter((d) => d.proximo_pago).map((d) => ({ d, fecha: d.proximo_pago, monto: estadoServicio(d, movReales(), diaDe).monto, servicio: true, aprox: d.estimado })),
 ].sort((a, b) => a.fecha.localeCompare(b.fecha));
 const fechaPago = (p) => `${p.aprox ? '~' : ''}${diaCorto(p.fecha)} · ${cuandoTxt(p.fecha, p.servicio)}`;
@@ -1569,31 +1570,74 @@ async function editarServicio(id) {
 
 const cadaTxt = (d) => (d.frecuencia === 'semana' ? 'cada semana' : 'cada mes');
 // Deuda que se suma sola (ej: psicóloga cada semana).
+// Próxima vez que se suma (próxima cita del calendario, o la próxima semana/mes).
+function proximaDe(d) {
+  const cal = citasDe(d);
+  if (!cal) return estadoSuma(d).proximo;
+  const hoy = diaDe(new Date());
+  return cal.citas.map((c) => c.inicio.slice(0, 10)).find((f) => f > hoy) || null;
+}
+// Cada cobro que ya se sumó (fecha), en orden.
+function cobrosDe(d) {
+  const cal = citasDe(d);
+  const hoy = diaDe(new Date());
+  if (cal) {
+    const desde = new Date(d.saldo_desde); desde.setSeconds(0, 0);
+    return cal.citas.filter((c) => Date.parse(c.inicio) >= desde.getTime() && c.inicio.slice(0, 10) <= hoy).map((c) => c.inicio.slice(0, 10));
+  }
+  return Array.from({ length: estadoSuma(d).cobros }, (_, k) => fechaCargo(d, k));
+}
+
+// Deuda que se suma sola (ej: psicóloga): se ve como las de Addi, con cada sesión como una "compra".
 function tarjetaRecurrente(d) {
   const e = estadoSuma(d);
   const cal = citasDe(d);
-  const hoy = diaDe(new Date());
+  const cuota = Number(d.cuota) || 0;
+  const nombreCobro = cal ? 'Sesión' : d.frecuencia === 'semana' ? 'Semana del' : 'Mes de';
+  const items = [
+    ...(Number(d.saldo) > 0 ? [{ nombre: 'Lo que debías antes', valor: Number(d.saldo) }] : []),
+    ...cobrosDe(d).map((f) => ({ nombre: `${nombreCobro} ${diaCorto(f)}`, valor: cuota })),
+  ];
+  let resta = e.pagado;
+  for (const it of items) { it.pagado = Math.min(it.valor, Math.max(0, resta)); resta -= it.pagado; }
+  const total = items.reduce((t, x) => t + x.valor, 0);
+  const pct = total > 0 ? Math.min(100, (e.pagado / total) * 100) : 0;
+  const pagadas = items.filter((x) => x.pagado >= x.valor);
+  const pendientes = items.filter((x) => x.pagado < x.valor);
+  const verPagadas = pagadas.slice(-2);
+  const ocultas = pagadas.length - verPagadas.length;
+  const proxima = proximaDe(d);
   const ultimo = abonosDe(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)))[0];
-  const veces = e.debe > 0 ? Math.round(e.debe / d.cuota) : 0;
-  const unidad = cal ? ['sesión', 'sesiones'] : d.frecuencia === 'semana' ? ['semana', 'semanas'] : ['mes', 'meses'];
-  const proxima = cal ? cal.citas.map((c) => c.inicio.slice(0, 10)).find((f) => f > hoy) : e.proximo;
   const revisado = cal?.revisado ? diasDesde(cal.revisado) : null;
   return `
     <article class="deuda">
       <button class="deuda-cab" data-accion="editar-deuda" data-id="${d.id}">
         <span class="deuda-ico">${esc(d.icono || '👤')}</span>
         <span class="deuda-nombre"><b>${esc(d.nombre)}</b>
-          <small>Se suman ${pesos(d.cuota)} ${cal ? 'por cada cita' : cadaTxt(d)}${proxima ? ` · próxima: ${diaCorto(proxima)}` : ''}</small></span>
-        <span class="deuda-falta"><small>${e.debe < 0 ? 'Adelantaste' : 'Le debes'}</small><b>${pesos(Math.abs(e.debe))}</b></span>
+          <small>${d.tipo === 'persona' ? 'Persona' : 'Entidad'}${proxima ? ` · ${cal ? 'próxima sesión' : 'se suma'} ${diaCorto(proxima)}` : ''}</small></span>
+        <span class="deuda-falta"><small>${e.debe < 0 ? 'Adelantaste' : 'Te falta'}</small><b>${pesos(Math.abs(e.debe))}</b></span>
       </button>
-      <p class="deuda-meta">${e.debe <= 0 ? '✓ Estás al día' : `<b class="${veces >= 2 ? 'tarde' : ''}">${veces} ${veces === 1 ? unidad[0] : unidad[1]} sin pagar</b>`}</p>
+      <div class="progreso" role="img" aria-label="Pagado ${Math.round(pct)}%"><span style="width:${pct}%"></span></div>
+      <p class="deuda-meta">Has abonado <b>${pesos(e.pagado)}</b> de ${pesos(total)} · ${pesos(cuota)} ${cal ? 'por sesión' : cadaTxt(d)}</p>
+      ${items.length || proxima ? `
+        <div class="compras">
+          ${ocultas ? `<p class="ayuda">✓ ${ocultas} ${ocultas === 1 ? 'pagada' : 'pagadas'} antes</p>` : ''}
+          ${verPagadas.map((x) => `
+            <div class="compra compra-lista"><span class="compra-nombre">${esc(x.nombre)} <small>${pesos(x.valor)}</small></span><span class="compra-cuotas">✓ Pagada</span></div>`).join('')}
+          ${pendientes.map((x) => `
+            <div class="compra"><span class="compra-nombre">${esc(x.nombre)} <small>${pesos(x.valor)}</small></span>
+              <span class="compra-cuotas tarde">${x.pagado ? `Faltan ${pesos(x.valor - x.pagado)}` : 'Por pagar'}</span>
+              <span class="cuotas"><i class="${x.pagado ? 'llena' : ''}" style="flex:${x.pagado || 0.0001}"></i><i style="flex:${x.valor - x.pagado}"></i></span></div>`).join('')}
+          ${proxima ? `
+            <div class="compra compra-proxima"><span class="compra-nombre">${cal ? 'Próxima sesión' : 'Próxima'} ${diaCorto(proxima)} <small>${pesos(cuota)}</small></span><span class="compra-cuotas">${(() => { const n = diasHasta(proxima); return n <= 0 ? 'hoy' : n === 1 ? 'mañana' : `en ${n} días`; })()}</span></div>` : ''}
+        </div>` : ''}
       ${cal ? `
         <div class="calendario-fila">
           <button class="btn btn-suave btn-chico" data-accion="revisar-calendario" data-id="${d.id}">🔄 Revisar calendario</button>
           <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca «${esc(cal.palabra)}»</small>
         </div>` : ''}
       <div class="deuda-pie"><span></span>
-        <span class="ayuda">${ultimo ? `Último pago: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin pagos todavía'}</span>
+        <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
       </div>
     </article>`;
 }

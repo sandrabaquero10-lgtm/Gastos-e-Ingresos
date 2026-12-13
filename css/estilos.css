@@ -604,3 +604,4 @@ textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento
 /* ── Deuda por citas de Google Calendar ── */
 .calendario-fila { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px; }
 .calendario-fila small { color: var(--tinta-2); font-size: 12px; }
+.compra-proxima { opacity: .8; background: transparent; border: 1.5px dashed var(--linea); }
