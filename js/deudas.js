@@ -53,6 +53,24 @@ export function teDebe(d, movimientos, hoy, citas = null) {
   return { debe, cobros, pagado, proximo: !citas && d.cuota && d.proximo_pago ? fechaCargo(d, cobros) : null };
 }
 
+// ── AHORROS (metas) ──
+// Lo ahorrado = lo que tenías en "saldo_desde" + lo que metiste − lo que sacaste desde ese momento.
+// Meta: d.cuota = cuánto quieres juntar; d.proximo_pago = para cuándo (opcional).
+export function ahorradoEn(d, movimientos) {
+  const desde = alMinuto(d.saldo_desde);
+  return movimientos
+    .filter((m) => m.deuda_id === d.id && m.monto && new Date(fechaDe(m)).getTime() >= desde)
+    .reduce((s, m) => s + (m.tipo === 'ingreso' ? -1 : 1) * Number(m.monto), Number(d.saldo || 0));
+}
+// ¿Cuánto apartar al mes para llegar a la meta a tiempo? (meses que faltan, contando este)
+export function porMesAhorro(d, ahorrado, hoy) {
+  const falta = Number(d.cuota || 0) - ahorrado;
+  if (!d.cuota || !d.proximo_pago || falta <= 0) return null;
+  const [a1, m1] = hoy.split('-').map(Number), [a2, m2] = d.proximo_pago.split('-').map(Number);
+  const meses = Math.max(1, (a2 - a1) * 12 + (m2 - m1) + 1);
+  return { meses, monto: Math.ceil(falta / meses / 1000) * 1000 };
+}
+
 export const compraTerminada = (c) => c.cuotas_pagadas >= c.cuotas_total;
 
 // ¿Este pago (por el nombre que trae el SMS) es de alguna deuda?

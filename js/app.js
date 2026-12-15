@@ -8,7 +8,7 @@ import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
 import { ALCANCE_CALENDARIO, buscarCitas } from './calendario.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
-import { esRecurrente, fechaCargo, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
+import { ahorradoEn, porMesAhorro, esRecurrente, fechaCargo, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const raiz = $('#app');
@@ -335,6 +335,7 @@ const VISTAS = [
   { id: 'bandeja', nombre: 'Bandeja', icono: '<path d="M4 13h4l2 3h4l2-3h4M5.5 5h13l1.5 8v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5z"/>' },
   { id: 'movimientos', nombre: 'Movimientos', icono: '<path d="M7 6h13M7 12h13M7 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>' },
   { id: 'resumen', nombre: 'Resumen', icono: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>' },
+  { id: 'ahorros', nombre: 'Ahorros', icono: '<path d="M19 10c.6.3 1.5 1 1.5 2.5S19.5 15 19 15l-1 3h-3v-1.5h-4V18H8l-1.5-3.5C5 13.5 4.5 12 4.5 11 4.5 7.9 7.6 6 11.5 6c1.6 0 3 .3 4.2.9L18 5.5V9z"/><path d="M15.5 10.5h.01"/>' },
   { id: 'deudas', nombre: 'Deudas', icono: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>' },
   { id: 'ajustes', nombre: 'Ajustes', icono: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>' },
 ];
@@ -342,7 +343,7 @@ const VISTAS = [
 function pintar(mantenerPosicion = false) {
   const y = window.scrollY;
   const n = pendientes().length;
-  const contenido = { bandeja: vistaBandeja, movimientos: vistaMovimientos, resumen: vistaResumen, deudas: vistaDeudas, ajustes: vistaAjustes }[est.vista]();
+  const contenido = { bandeja: vistaBandeja, movimientos: vistaMovimientos, resumen: vistaResumen, ahorros: vistaAhorros, deudas: vistaDeudas, ajustes: vistaAjustes }[est.vista]();
   raiz.innerHTML = `
     ${est.datos.modo === 'demo' ? '<div class="franja-demo">Modo demostración · datos de ejemplo</div>' : ''}
     <div class="marco">
@@ -410,6 +411,10 @@ raiz.addEventListener('click', async (e) => {
     'elegir-cobro': () => elegirCobro(id),
     cobrar: () => cobrar(id, Number(b.dataset.deuda)),
     'nuevo-me-deben': () => editarMeDeben(null),
+    'nueva-meta': () => editarMeta(null),
+    'editar-meta': () => editarMeta(Number(id)),
+    'elegir-meta': () => elegirMeta(id),
+    ahorrar: () => ahorrar(id, Number(b.dataset.meta)),
     'revisar-calendario': () => revisarCalendario(Number(id)),
     'editar-me-deben': () => editarMeDeben(Number(id)),
     'nueva-deuda': () => editarDeuda(null),
@@ -516,7 +521,10 @@ function tarjeta(m) {
   }
   const deudaSug = m.tipo === 'gasto' && m.subtipo !== 'retiro' ? sugerirDeuda(m.contraparte, deudasActivas()) : null;
   const puedeSerAbono = m.tipo === 'gasto' && !deudaSug && deudasActivas().length && ['transferencia', 'pago', 'compra'].includes(m.subtipo);
-  const cobroSug = m.tipo === 'ingreso' && catCobros() ? sugerirDeuda(m.contraparte, meDeben()) : null;
+  const metaSug = m.subtipo === 'bolsillo' || /bolsillo/i.test(m.texto_original || '') ? sugerirDeuda(m.contraparte, metas()) : null;
+  const esBolsillo = m.subtipo === 'bolsillo';
+  const puedeSerAhorro = est.deudasListas && !metaSug && (esBolsillo || ['transferencia', 'pago', 'consignacion'].includes(m.subtipo) || m.estado === 'revisar');
+  const cobroSug = m.tipo === 'ingreso' && catCobros() && !esBolsillo ? sugerirDeuda(m.contraparte, meDeben()) : null;
   const puedeSerCobro = m.tipo === 'ingreso' && catCobros() && !cobroSug;
   const sug = m.subtipo === 'retiro' || deudaSug || cobroSug ? null : sugerir(m.contraparte, est.reglas);
   const sugInterno = sug && sug.categoria_id == null;
@@ -540,6 +548,15 @@ function tarjeta(m) {
         <button class="sugerencia sugerencia-deuda" data-accion="abonar" data-id="${m.id}" data-deuda="${deudaSug.id}">
           <span class="sug-check">✓</span>
           <span><small>¿Es abono a tu deuda?</small>💳 Sí, abono a ${esc(deudaSug.nombre)}</span>
+        </button>` : ''}
+      ${metaSug ? `
+        <button class="sugerencia sugerencia-deuda" data-accion="ahorrar" data-id="${m.id}" data-meta="${metaSug.id}">
+          <span class="sug-check">✓</span>
+          <span><small>${m.tipo === 'ingreso' ? '¿Lo sacaste de tu ahorro?' : '¿Es para tu ahorro?'}</small>🐷 Sí, ${m.tipo === 'ingreso' ? 'lo saqué de' : 'va a'} ${esc(metaSug.nombre)}</span>
+        </button>` : esBolsillo ? `
+        <button class="sugerencia sugerencia-deuda" data-accion="elegir-meta" data-id="${m.id}">
+          <span class="sug-check">✓</span>
+          <span><small>Es un movimiento de tu bolsillo</small>🐷 ${m.tipo === 'ingreso' ? 'Lo saqué de mis ahorros' : 'Lo pasé a mis ahorros'}</span>
         </button>` : ''}
       ${cobroSug ? `
         <button class="sugerencia sugerencia-deuda" data-accion="cobrar" data-id="${m.id}" data-deuda="${cobroSug.id}">
@@ -570,6 +587,8 @@ function tarjeta(m) {
       })()}
       ${puedeSerAbono ? `
         <button class="btn-interno btn-deuda" data-accion="elegir-deuda" data-id="${m.id}">💳 Es abono a una deuda</button>` : ''}
+      ${puedeSerAhorro && !esBolsillo ? `
+        <button class="btn-interno btn-deuda" data-accion="elegir-meta" data-id="${m.id}">🐷 ${m.tipo === 'ingreso' ? 'Lo saqué de mis ahorros' : 'Lo pasé a mis ahorros'}</button>` : ''}
       ${puedeSerCobro ? `
         <button class="btn-interno btn-deuda" data-accion="elegir-cobro" data-id="${m.id}">🤝 Me pagó alguien que me debe</button>` : ''}
       ${puedeSerInterno && !sugInterno ? `
@@ -690,10 +709,10 @@ function fila(m) {
   if (esInterno(m)) {
     return `
     <button class="fila" data-accion="editar" data-id="${m.id}">
-      <span class="fila-ico">🔄</span>
+      <span class="fila-ico">${m.deuda_id && esMeta(m.deuda_id) ? esc(deuda(m.deuda_id).icono || '🐷') : '🔄'}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>Entre mis cuentas${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${m.deuda_id && esMeta(m.deuda_id) ? `🐷 ${m.tipo === 'ingreso' ? 'Sacaste de' : 'Ahorro ·'} ${esc(deuda(m.deuda_id).nombre)}` : 'Entre mis cuentas'}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
         <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-interno">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
@@ -1218,7 +1237,7 @@ const estadoSuma = (d) => teDebe(d, movReales(), diaDe(new Date()), citasDe(d) ?
 const falta = (d) => (citasDe(d) ? Math.max(0, estadoSuma(d).debe) : faltaDe(d, movReales(), diaDe(new Date())));
 async function guardarCalendarios(obj) { await est.datos.guardarPreferencia('calendario', obj); est.preferencias.calendario = obj; }
 const servicios = () => est.deudas.filter((d) => d.tipo === 'servicio');
-const soloDeudas = () => est.deudas.filter((d) => d.tipo !== 'servicio' && d.tipo !== 'me_deben');
+const soloDeudas = () => est.deudas.filter((d) => !['servicio', 'me_deben', 'ahorro'].includes(d.tipo));
 const deudasActivas = () => soloDeudas().filter((d) => seSuma(d) || falta(d) > 0);
 const deuda = (id) => est.deudas.find((d) => d.id === id);
 const fmtDiaCorto = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -1281,7 +1300,7 @@ function vistaDeudas() {
   const pagadas = soloDeudas().filter((d) => !seSuma(d) && falta(d) <= 0);
   const total = activas.reduce((s, d) => s + falta(d), 0);
   const delMesActual = movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)) === mesDe(new Date()));
-  const abonadoMes = delMesActual.filter((m) => m.deuda_id && m.tipo === 'gasto').reduce((s, m) => s + Number(m.monto), 0);
+  const abonadoMes = delMesActual.filter((m) => m.deuda_id && m.tipo === 'gasto' && !esInterno(m) && !esMeta(m.deuda_id)).reduce((s, m) => s + Number(m.monto), 0);
   const ingresosMes = delMesActual.filter((m) => m.tipo === 'ingreso' && !esInterno(m)).reduce((s, m) => s + Number(m.monto), 0);
   const proximos = proximosPagos();
   return `
@@ -1324,6 +1343,158 @@ function vistaDeudas() {
       </section>` : ''}`}
     ${panelTeDeben()}
     ${panelServicios()}`;
+}
+
+// ── AHORROS (metas en tus bolsillos de Bancolombia) ──
+const metas = () => est.deudas.filter((d) => d.tipo === 'ahorro');
+const esMeta = (id) => deuda(id)?.tipo === 'ahorro';
+const ahorrado = (d) => ahorradoEn(d, movReales());
+const fmtMesAnio = new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+function tarjetaMeta(d) {
+  const llevas = ahorrado(d);
+  const objetivo = Number(d.cuota) || 0;
+  const pct = objetivo ? Math.min(100, Math.max(0, (llevas / objetivo) * 100)) : 0;
+  const plan = porMesAhorro(d, llevas, diaDe(new Date()));
+  const delMesA = movReales().filter((m) => m.deuda_id === d.id && mesDe(fechaMov(m)) === mesDe(new Date()));
+  const neto = delMesA.reduce((s, m) => s + (m.tipo === 'ingreso' ? -1 : 1) * Number(m.monto), 0);
+  const cumplida = objetivo && llevas >= objetivo;
+  return `
+    <article class="deuda meta">
+      <button class="deuda-cab" data-accion="editar-meta" data-id="${d.id}">
+        <span class="deuda-ico">${esc(d.icono || '🐷')}</span>
+        <span class="deuda-nombre"><b>${esc(d.nombre)}</b>
+          <small>${objetivo ? `Meta ${pesos(objetivo)}${d.proximo_pago ? ` · para ${fmtMesAnio.format(new Date(d.proximo_pago + 'T12:00:00Z'))}` : ''}` : 'Sin meta fija'}</small></span>
+        <span class="deuda-falta"><small>Llevas</small><b class="monto-ingreso">${pesos(llevas)}</b></span>
+      </button>
+      ${objetivo ? `<div class="progreso progreso-meta" role="img" aria-label="Llevas ${Math.round(pct)}%"><span style="width:${pct}%"></span></div>` : ''}
+      <p class="deuda-meta">${cumplida ? '🎉 <b>¡Meta cumplida!</b>'
+        : objetivo ? `<b>${Math.round(pct)}%</b> · te faltan ${pesos(objetivo - llevas)}${plan ? ` · aparta <b>${pesos(plan.monto)}</b> al mes (${plan.meses} ${plan.meses === 1 ? 'mes' : 'meses'})` : ''}`
+        : 'Ahorro libre, sin meta.'}</p>
+      <div class="deuda-pie"><span class="ayuda">${neto > 0 ? `Este mes metiste ${pesos(neto)} 💪` : neto < 0 ? `Este mes sacaste ${pesos(-neto)}` : 'Este mes aún no has ahorrado'}</span><span></span></div>
+    </article>`;
+}
+
+function vistaAhorros() {
+  if (!est.deudasListas) return '<header class="cabecera"><h1>Ahorros</h1></header><p class="ayuda">Primero ejecuta la actualización 03 en Supabase.</p>';
+  const lista = metas();
+  const total = lista.reduce((s, d) => s + ahorrado(d), 0);
+  const mesAct = mesDe(new Date());
+  const delMesA = movReales().filter((m) => m.deuda_id && esMeta(m.deuda_id) && mesDe(fechaMov(m)) === mesAct);
+  const metiste = delMesA.filter((m) => m.tipo === 'gasto').reduce((s, m) => s + Number(m.monto), 0);
+  const sacaste = delMesA.filter((m) => m.tipo === 'ingreso').reduce((s, m) => s + Number(m.monto), 0);
+  return `
+    <header class="cabecera">
+      <div><h1>Ahorros</h1><p class="sub">${lista.length ? `${lista.length} ${lista.length === 1 ? 'meta' : 'metas'}` : 'Tus bolsillos de Bancolombia'}</p></div>
+      <button class="btn btn-suave btn-chico" data-accion="nueva-meta">+ Nueva meta</button>
+    </header>
+    ${!lista.length ? `
+      <div class="vacio"><div class="vacio-ico">🐷</div><h2>Empieza a ahorrar</h2>
+        <p>Crea una meta (un viaje, emergencias, algo que quieras comprar) y la app te dice cuánto llevas y cuánto apartar cada mes.</p>
+        <p class="ayuda">Cuando pases plata a tu <b>bolsillo de Bancolombia</b> y llegue el SMS, en la Bandeja toca <b>"🐷 Lo pasé a mis ahorros"</b>. No cuenta como gasto.</p>
+        <button class="btn btn-primario" data-accion="nueva-meta">Crear mi primera meta</button></div>` : `
+    <section class="kpis">
+      <div class="kpi kpi-balance kpi-ahorro"><small>Tienes ahorrado</small><b>${pesos(total)}</b></div>
+      <div class="kpi"><small>Metiste este mes</small><b class="monto-ingreso">${pesos(metiste)}</b></div>
+      <div class="kpi"><small>Sacaste este mes</small><b>${pesos(sacaste)}</b></div>
+    </section>
+    <div class="lista-deudas">${lista.map(tarjetaMeta).join('')}</div>
+    <p class="ayuda">💡 Cuando pases plata a un bolsillo (o la saques), en la Bandeja toca <b>"🐷 Lo pasé a mis ahorros"</b> o <b>"🐷 Lo saqué de mis ahorros"</b>. No cuenta como gasto ni como ingreso.</p>`}`;
+}
+
+// Crear / editar una meta. Devuelve la meta (o null).
+async function editarMeta(id, pre = {}) {
+  const d = id ? deuda(id) : null;
+  const llevas = d ? ahorrado(d) : 0;
+  const promesa = dialogo({
+    titulo: d ? esc(d.nombre) : 'Nueva meta de ahorro',
+    cuerpo: `
+      <div class="dos">
+        <label>Nombre<input name="nombre" required placeholder="Ej: Viaje, Emergencias" value="${esc(d?.nombre || pre.nombre || '')}"></label>
+        <label>Ícono<input name="icono" maxlength="4" placeholder="🐷" value="${esc(d?.icono || '')}"></label>
+      </div>
+      <label class="campo-monto">¿Cuánto llevas ahorrado hoy?${campoPesos('llevas', Math.max(0, llevas))}</label>
+      ${pre.despuesDe ? `<p class="ayuda">Sin contar este movimiento de ${pesos(pre.despuesDe)}: ese se suma solo.</p>` : ''}
+      <div class="dos">
+        <label class="campo-monto">¿Cuánto quieres juntar? <small class="ayuda">(opcional)</small>${campoPesos('objetivo', d?.cuota)}</label>
+        <label>¿Para cuándo? <small class="ayuda">(opcional)</small><input name="fecha" type="date" value="${d?.proximo_pago || ''}"></label>
+      </div>
+      <label>Nombre del bolsillo en Bancolombia <small class="ayuda">(opcional)</small>
+        <input name="claves" placeholder="Ej: Viaje" value="${esc((d?.claves || []).map(titulo).join(', '))}"></label>
+      <p class="ayuda">💡 Si el SMS dice el nombre del bolsillo, la Bandeja te sugiere esta meta sola.</p>`,
+    aceptar: d ? 'Guardar' : 'Crear meta',
+    peligro: d ? 'Eliminar' : null,
+  });
+  formatearPesos(dialogo.ultimo);
+  const r = await promesa;
+  if (!r) return null;
+  if (r.__peligro) {
+    if (!confirm(`¿Eliminar la meta "${d.nombre}"? Los movimientos se quedan en tu historial.`)) return null;
+    await est.datos.borrarDeuda(d.id);
+    est.deudas = est.deudas.filter((x) => x.id !== d.id);
+    for (const m of est.movimientos) if (m.deuda_id === d.id) m.deuda_id = null;
+    aviso('Meta eliminada'); pintar(); return null;
+  }
+  const nueva = aNumero(r.llevas);
+  const datos = {
+    nombre: r.nombre.trim(), tipo: 'ahorro', icono: r.icono.trim() || '🐷',
+    cuota: aNumero(r.objetivo) || null, proximo_pago: r.fecha || null,
+    claves: r.claves.split(',').map((k) => normalizarClave(k)).filter(Boolean),
+  };
+  if (!d || nueva !== Math.max(0, llevas)) {
+    // Desde ahora (o desde el movimiento con el que la creaste, para que ese sí se sume).
+    const ahora = new Date(pre.desde && new Date(pre.desde) < new Date() ? pre.desde : Date.now()); ahora.setSeconds(0, 0);
+    Object.assign(datos, { saldo: nueva, saldo_desde: ahora.toISOString() });
+  }
+  let x = d;
+  if (d) Object.assign(d, await est.datos.actualizarDeuda(d.id, datos));
+  else { x = await est.datos.crearDeuda({ ...datos, orden: 300 }); est.deudas.push(x); }
+  if (!pre.despuesDe) { aviso(d ? 'Meta actualizada' : '🐷 ¡Meta creada!'); pintar(); }
+  return x;
+}
+
+// Bandeja: este movimiento fue meter (o sacar) plata de un ahorro → ¿cuál?
+async function elegirMeta(movId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const lista = metas();
+  let elegida = null;
+  if (lista.length) {
+    const r = await dialogo({
+      titulo: m.tipo === 'ingreso' ? '¿De qué ahorro lo sacaste?' : '¿A qué ahorro lo pasaste?',
+      cuerpo: `<div class="opciones-deuda">${lista.map((d, i) => `
+        <label class="opcion"><input type="radio" name="meta" value="${d.id}" ${i ? '' : 'checked'}>
+          <span>${esc(d.icono || '🐷')} <b>${esc(d.nombre)}</b> <small>llevas ${pesos(ahorrado(d))}</small></span></label>`).join('')}
+        <label class="opcion"><input type="radio" name="meta" value="nueva"><span>➕ <b>Nueva meta</b></span></label></div>`,
+      aceptar: 'Continuar',
+    });
+    if (!r) return;
+    if (r.meta !== 'nueva') elegida = deuda(Number(r.meta));
+  }
+  if (!elegida) {
+    const nombre = /^bolsillo\s+/i.test(m.contraparte || '') ? m.contraparte.replace(/^bolsillo\s+/i, '') : '';
+    elegida = await editarMeta(null, { nombre, despuesDe: Number(m.monto), desde: fechaMov(m) });
+    if (!elegida) return;
+  }
+  await ahorrar(movId, elegida.id);
+}
+
+async function ahorrar(movId, metaId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const d = deuda(metaId);
+  const cambios = { estado: 'clasificado', subtipo: 'entre_cuentas', ambito: null, categoria_id: null, deuda_id: d.id };
+  if (est.notas[movId] !== undefined) cambios.nota = est.notas[movId].trim() || null;
+  Object.assign(m, await est.datos.actualizarMovimiento(movId, cambios));
+  delete est.notas[movId]; delete est.ambitoTarjeta[movId]; delete est.catTarjeta[movId];
+  await trasAhorro(m, d);
+}
+async function trasAhorro(m, d) {
+  const clave = m.origen === 'sms' ? normalizarClave((m.contraparte || '').replace(/^bolsillo\s+/i, '')) : '';
+  if (clave && clave !== 'BOLSILLO' && !sugerirDeuda(m.contraparte, [d])) Object.assign(d, await est.datos.actualizarDeuda(d.id, { claves: [...(d.claves || []), clave] }));
+  const llevas = ahorrado(d), objetivo = Number(d.cuota) || 0;
+  if (m.tipo === 'ingreso') aviso(`Sacaste ${pesos(m.monto)} de ${d.nombre} · quedan ${pesos(llevas)}`);
+  else if (objetivo && llevas >= objetivo) aviso(`🎉 ¡Cumpliste tu meta ${d.nombre}! Llevas ${pesos(llevas)}`);
+  else aviso(`🐷 ¡Bien! Llevas ${pesos(llevas)}${objetivo ? ` de ${pesos(objetivo)} (${Math.round((llevas / objetivo) * 100)}%)` : ''} en ${d.nombre}`);
+  pintar(true);
 }
 
 // ── TE DEBEN ──
@@ -2322,6 +2493,8 @@ async function abrirEditor(m) {
       <label>Descripción<input name="contraparte" required placeholder="Ej: Pago en efectivo · Cliente Boda" value="${esc(base.contraparte || '')}"></label>
       <label>Fecha y hora<input name="fecha" type="datetime-local" required value="${aInputFecha(fechaMov(base) || new Date())}"></label>
       <label class="check"><input type="checkbox" id="ed-interno" ${interno ? 'checked' : ''}> 🔄 Entre mis cuentas <small class="ayuda">(no cuenta como gasto ni ingreso)</small></label>
+      ${metas().length ? `<label id="ed-ahorro-caja">🐷 ¿Es de un ahorro?<select name="ahorro_id"><option value="">No</option>${metas()
+        .map((x) => `<option value="${x.id}" ${x.id === base.deuda_id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>` : ''}
       <div class="segmentado" id="ed-ambito">
         <button type="button" data-v="personal">Personal</button><button type="button" data-v="trabajo">Trabajo</button>
       </div>
@@ -2341,6 +2514,8 @@ async function abrirEditor(m) {
   const pintarEd = () => {
     d.querySelectorAll('#ed-tipo button').forEach((b) => b.classList.toggle('activo', b.dataset.v === tipo));
     d.querySelectorAll('#ed-ambito button').forEach((b) => b.classList.toggle('activo', b.dataset.v === ambito));
+    const cajaAhorro = d.querySelector('#ed-ahorro-caja');
+    if (cajaAhorro) cajaAhorro.hidden = !interno;
     const cajaDeuda = d.querySelector('#ed-deuda-caja');
     if (cajaDeuda) cajaDeuda.hidden = interno || tipo !== 'gasto';
     const cajaCobro = d.querySelector('#ed-cobro-caja');
@@ -2384,9 +2559,9 @@ async function abrirEditor(m) {
     ambito: r.interno ? null : r.ambito, categoria_id: r.interno ? null : r.categoria_id, nota: r.nota.trim() || null,
     estado: r.interno || r.categoria_id ? 'clasificado' : 'por_clasificar',
   };
-  const deudaId = r.interno ? null : r.tipo === 'gasto' ? Number(r.deuda_id) || null : Number(r.cobro_id) || null;
+  const deudaId = r.interno ? Number(r.ahorro_id) || null : r.tipo === 'gasto' ? Number(r.deuda_id) || null : Number(r.cobro_id) || null;
   if (est.deudasListas) datos.deuda_id = deudaId;
-  if (deudaId) Object.assign(datos, { ambito: 'personal', categoria_id: (r.tipo === 'gasto' ? catDeudas() : catCobros())?.id ?? null, estado: 'clasificado' });
+  if (deudaId && !r.interno) Object.assign(datos, { ambito: 'personal', categoria_id: (r.tipo === 'gasto' ? catDeudas() : catCobros())?.id ?? null, estado: 'clasificado' });
   if (r.interno) datos.subtipo = 'entre_cuentas';
   else if (esInterno(base)) datos.subtipo = 'transferencia';
   let guardado;
@@ -2398,6 +2573,7 @@ async function abrirEditor(m) {
     Object.assign(m, guardado);
   }
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
+  if (deudaId && deudaId !== base.deuda_id && r.interno) return trasAhorro(guardado, deuda(deudaId));
   if (deudaId && deudaId !== base.deuda_id && r.tipo === 'ingreso') return trasCobro(guardado, deuda(deudaId));
   if (deudaId && deudaId !== base.deuda_id) {
     const dd = deuda(deudaId);

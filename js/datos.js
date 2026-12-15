@@ -91,7 +91,7 @@ function datosNube(sb) {
 
 // ── Modo demostración: datos de ejemplo (ficticios) guardados en este navegador ──
 function datosDemo() {
-  const LLAVE = 'mis-cuentas-demo-v6';
+  const LLAVE = 'mis-cuentas-demo-v7';
   let db = JSON.parse(localStorage.getItem(LLAVE) || 'null') || semilla();
   const guardar = () => localStorage.setItem(LLAVE, JSON.stringify(db));
   const id = () => crypto.randomUUID();
@@ -168,6 +168,7 @@ function semilla() {
     [1, `Bancolombia: Compraste $29.900,00 en CapCut con tu T.Deb *0000, el ${f(1, '00:03')}. Estamos cerca.`],
     [1, `Bancolombia: ANA, transferiste $45,000.00 a la llave @3000000000 desde tu cuenta *0000 a JUAN PEREZ GOMEZ el ${f(1, '12:53')}. Dudas al 018000912345.`],
     [0, `Bancolombia: ANA, recibiste una transferencia de PEDRO RAMIREZ por $21,000.00 en tu cuenta *0000 conectada a la llave 3000000000 el ${f(0, '08:30')}. Dudas al 018000912345.`],
+    [0, `Bancolombia: Trasladaste $150.000 de tu cuenta *0000 a tu Bolsillo Viaje el ${f(0, '09:10')}. Estamos cerca.`],
     [5, `Bancolombia: Retiraste $120,000 en nuestro corresponsal TIENDA CENTRO en MANIZALES, el ${f(5, '08:57')}. A tu lado siempre.`],
     [2, 'Bancolombia: Te informamos un movimiento por $48.000 en tu cuenta *0000. Estamos cerca.'],
     [0, `Bancolombia: Pagaste $95,000.00 a P A CUOTAFACIL desde tu producto 0000 el ${f(0, '07:40').replace(' a las', '')}:12. ¿Dudas? Llamanos al 018000912345. Estamos cerca`],
@@ -216,6 +217,7 @@ function semilla() {
     { id: 2, nombre: 'Crédito Tienda', tipo: 'entidad', icono: '🛍️', claves: ['CREDITIENDA'], saldo: 360000, saldo_desde: hace(20), cuota: 90000, proximo_pago: dia(12), orden: 2 },
     { id: 3, nombre: 'Carlos', tipo: 'persona', icono: '👤', claves: ['CARLOS'], saldo: 600000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 3 },
     { id: 5, nombre: 'Efigas', tipo: 'servicio', icono: '🔥', claves: ['EFIGAS'], saldo: 0, saldo_desde: hace(20), cuota: 55000, proximo_pago: dia(13), estimado: false, orden: 5 },
+    { id: 8, nombre: 'Viaje a la costa', tipo: 'ahorro', icono: '🏖️', claves: ['VIAJE'], saldo: 300000, saldo_desde: hace(30), cuota: 2000000, proximo_pago: dia(180), orden: 300 },
     { id: 7, nombre: 'Psicóloga', tipo: 'persona', icono: '🧠', claves: ['MARTA'], saldo: 0, saldo_desde: hace(10), cuota: 70000, frecuencia: 'semana', proximo_pago: dia(-8), orden: 6 },
     { id: 6, nombre: 'Pedro', tipo: 'me_deben', frecuencia: 'mes', icono: '🤝', claves: ['PEDRO'], saldo: 14000, saldo_desde: hace(40), cuota: 7000, proximo_pago: dia(-25), orden: 200 },
     { id: 4, nombre: 'Laura', tipo: 'persona', icono: '👤', claves: ['LAURA'], saldo: 400000, saldo_desde: hace(20), cuota: null, proximo_pago: null, orden: 4 },

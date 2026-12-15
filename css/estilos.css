@@ -605,3 +605,8 @@ textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento
 .calendario-fila { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px; }
 .calendario-fila small { color: var(--tinta-2); font-size: 12px; }
 .compra-proxima { opacity: .8; background: transparent; border: 1.5px dashed var(--linea); }
+
+/* ── Ahorros ── */
+.progreso-meta span { background: var(--ingreso); }
+.kpi-ahorro b { color: var(--ingreso); }
+@media (max-width: 899px) { .nav-item { font-size: 10.5px; padding: 7px 2px; } }

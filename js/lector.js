@@ -91,6 +91,23 @@ function limpiarNombre(s) {
   return s.replace(/\s+/g, ' ').replace(/[.,;]+$/, '').trim();
 }
 
+// Bolsillos de Bancolombia (ahorros): la plata solo cambia de lugar, no es gasto ni ingreso.
+// "…a tu bolsillo Viaje…" = metiste plata al ahorro (sale de la cuenta);
+// "…desde tu bolsillo Viaje…" = sacaste plata del ahorro (entra a la cuenta).
+function leerBolsillo(texto, fecha) {
+  if (!/bolsillo/i.test(texto)) return null;
+  const mMonto = /\$\s?([\d.,]*\d)/.exec(texto);
+  const monto = mMonto ? leerMonto(mMonto[1]) : null;
+  if (!monto) return null;
+  const hacia = /\b(a|al|hacia)\s+(tu\s+|el\s+|su\s+)?bolsillo/i.test(texto);
+  const desde = /\b(desde|de|del)\s+(tu\s+|el\s+|su\s+)?bolsillo/i.test(texto);
+  const n = /bolsillo\s+(?!(?:el|de|a|en|por|con|desde)\b)([^\d$,.*]+?)(?=\s+(?:el|desde|a|al|en|por|con|hacia)\s|[,.*]|$)/i.exec(texto);
+  return {
+    estado: 'por_clasificar', tipo: desde && !hacia ? 'ingreso' : 'gasto', subtipo: 'bolsillo', monto,
+    contraparte: 'Bolsillo' + (n ? ' ' + limpiarNombre(n[1]) : ''), fecha, pregunta: false,
+  };
+}
+
 export function leerMensaje(textoOriginal) {
   const texto = String(textoOriginal || '').replace(/\s+/g, ' ').trim();
 
@@ -98,6 +115,9 @@ export function leerMensaje(textoOriginal) {
   if (!/bancolombia/i.test(texto)) return { estado: 'ignorado' };
 
   const fecha = leerFecha(texto);
+
+  const bolsillo = leerBolsillo(texto, fecha);
+  if (bolsillo) return bolsillo;
 
   for (const f of FORMATOS) {
     const m = f.re.exec(texto);
