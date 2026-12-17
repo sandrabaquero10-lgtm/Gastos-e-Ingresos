@@ -6,13 +6,19 @@ import { normalizarClave } from './lector.js';
 
 export const ALCANCE_CALENDARIO = 'https://www.googleapis.com/auth/calendar.events.readonly';
 
-// ¿El título de la cita tiene la palabra? (sin importar tildes ni mayúsculas)
-export const coincideCita = (titulo, palabra) => {
-  const p = normalizarClave(palabra);
+// ¿Es una de las citas que buscamos? Lo que escribiste puede ser:
+//  · un correo (ej: psicologa@gmail.com) → la cita la mandó o la organiza esa persona
+//  · una palabra del título (sin importar tildes ni mayúsculas)
+// Puedes poner varias separadas por coma: basta con que una coincida.
+export const coincideCita = (titulo, palabra, correos = []) => String(palabra || '').split(',').some((parte) => {
+  const t = parte.trim();
+  if (t.includes('@')) return correos.some((c) => String(c || '').toLowerCase() === t.toLowerCase());
+  const p = normalizarClave(t);
   return !!p && ` ${normalizarClave(titulo)} `.includes(` ${p}`);
-};
+});
+const correosDe = (e) => [e.organizer?.email, e.creator?.email, ...(e.attendees || []).filter((a) => !a.self).map((a) => a.email)];
 
-// Citas entre dos fechas (ISO) cuyo título tenga la palabra. No cuenta las canceladas ni las que rechazaste.
+// Citas entre dos fechas (ISO) que coincidan (por palabra o por correo). No cuenta las canceladas ni las que rechazaste.
 // Devuelve [{ id, inicio, titulo }] ordenadas.
 export async function buscarCitas(token, palabra, desde, hasta, f = fetch) {
   const citas = [];
@@ -27,7 +33,7 @@ export async function buscarCitas(token, palabra, desde, hasta, f = fetch) {
     for (const e of datos.items || []) {
       if (e.status === 'cancelled') continue;
       if ((e.attendees || []).some((a) => a.self && a.responseStatus === 'declined')) continue;
-      if (!coincideCita(e.summary || '', palabra)) continue;
+      if (!coincideCita(e.summary || '', palabra, correosDe(e))) continue;
       const inicio = e.start?.dateTime || (e.start?.date ? e.start.date + 'T12:00:00-05:00' : null);
       if (inicio) citas.push({ id: e.id, inicio, titulo: e.summary || '' });
     }

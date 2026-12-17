@@ -2122,7 +2122,7 @@ function tarjetaRecurrente(d) {
       ${cal ? `
         <div class="calendario-fila">
           <button class="btn btn-suave btn-chico" data-accion="revisar-calendario" data-id="${d.id}">🔄 Revisar calendario</button>
-          <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca «${esc(cal.palabra)}»</small>
+          <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca ${cal.palabra.includes('@') ? 'citas de' : ''} «${esc(cal.palabra)}»</small>
         </div>` : ''}
       <div class="deuda-pie"><span></span>
         <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
@@ -2315,8 +2315,8 @@ async function editarDeuda(id) {
       <label class="campo-monto">¿Cuánto debes hoy?${campoPesos('falta', f)}</label>
       ${d ? '<p class="ayuda">Si no coincide con lo que dice la app de la entidad, cámbialo aquí: desde hoy la app sigue restando tus abonos.</p>' : ''}
       ${selectorFrecuencia(d && citasDe(d) ? 'calendario' : d?.frecuencia, 'No, es una deuda normal')}
-      <label class="campo-palabra" hidden>Palabra que tiene la cita en tu calendario
-        <input name="palabra" placeholder="Ej: psicología, o el nombre de ella" value="${esc(d && citasDe(d) ? citasDe(d).palabra : '')}"></label>
+      <label class="campo-palabra" hidden>Palabra del título de la cita, o el correo de quien te la manda
+        <input name="palabra" placeholder="Ej: Sesion Yulieth, o psicologa@gmail.com" value="${esc(d && citasDe(d) ? citasDe(d).palabra : '')}"></label>
       <div class="dos">
         <label class="campo-monto"><span class="et-cuota">Cuota (opcional)</span>${campoPesos('cuota', d?.cuota)}</label>
         <label class="campo-fecha"><span class="et-fecha">Próximo pago</span><input name="proximo_pago" type="date" value="${rec ? rec.proximo : d?.proximo_pago || ''}"></label>
@@ -2348,7 +2348,7 @@ async function editarDeuda(id) {
     const ay = dl.querySelector('.ayuda-frecuencia');
     ay.hidden = !fr;
     ay.innerHTML = cal
-      ? '💡 Cada vez que pase una cita de tu Google Calendar con esa palabra, la app suma ese valor a lo que debes (solo las citas desde hoy). Las canceladas no cuentan. En "¿Cuánto debes hoy?" pon lo que ya debes.'
+      ? '💡 Cada vez que pase una cita de tu Google Calendar con esa palabra (o enviada por ese correo), la app suma ese valor a lo que debes (solo las citas desde hoy). Las canceladas no cuentan. En "¿Cuánto debes hoy?" pon lo que ya debes.'
       : ayudaNormal;
     if (!cal && fr) ay.querySelector('.cada').textContent = fr === 'mes' ? 'cada mes' : 'cada semana';
   };
@@ -2418,7 +2418,7 @@ async function revisarCalendario(id) {
   const e = estadoSuma(d);
   aviso(e.cobros
     ? `📅 ${e.cobros} ${e.cobros === 1 ? 'cita' : 'citas'} desde que la agregaste · le debes ${pesos(Math.max(0, e.debe))}`
-    : `📅 No hay citas con «${cal.palabra}» que ya hayan pasado. Le debes ${pesos(Math.max(0, e.debe))}`);
+    : `📅 No hay citas ${cal.palabra.includes('@') ? 'de' : 'con'} «${cal.palabra}» que ya hayan pasado. Le debes ${pesos(Math.max(0, e.debe))}`);
   pintar(true);
 }
 
