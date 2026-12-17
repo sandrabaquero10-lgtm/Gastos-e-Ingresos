@@ -34,6 +34,8 @@ const est = {
   serviciosListos: false,
   frecuenciaLista: false,
   planCompleto: false,
+  modoMov: 'lista',  // movimientos: 'lista' o 'calendario'
+  diaCal: null,      // día escogido en el calendario
 };
 
 // ── Utilidades de formato ──
@@ -382,7 +384,9 @@ raiz.addEventListener('click', async (e) => {
     editar: () => abrirEditor(est.movimientos.find((m) => m.id === id)),
     original: () => b.closest('.tarjeta').classList.toggle('ver-original'),
     mes: () => { est.mes = desplazarMes(est.mes, Number(b.dataset.paso)); pintar(); },
-    filtro: () => { est.filtro = b.dataset.valor; pintar(); },
+    filtro: () => { est.filtro = b.dataset.valor; pintar(true); },
+    'modo-mov': () => { est.modoMov = b.dataset.valor; pintar(true); },
+    'dia-cal': () => { est.diaCal = b.dataset.dia; pintar(true); },
     periodo: () => { est.periodo = b.dataset.valor; pintar(); },
     anio: () => { est.anio += Number(b.dataset.paso); pintar(); },
     'limpiar-busqueda': () => { est.busqueda = ''; pintar(); },
@@ -464,8 +468,10 @@ raiz.addEventListener('pointerout', (e) => {
 
 raiz.addEventListener('input', (e) => {
   if (e.target.id === 'buscar') {
+    const antes = !!est.busqueda.trim();
     est.busqueda = e.target.value;
-    $('#resultados').innerHTML = listaMovimientos();
+    if (antes !== !!est.busqueda.trim()) { pintar(true); const i = $('#buscar'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); return; }
+    $('#resultados').innerHTML = est.modoMov === 'calendario' && !est.busqueda.trim() ? calendarioMes() : listaMovimientos();
     return;
   }
   if (e.target.matches('[data-nota]')) est.notas[e.target.dataset.nota] = e.target.value;
@@ -690,6 +696,61 @@ function listaMovimientos() {
       </section>`).join('');
 }
 
+// ── CALENDARIO: ingresos y gastos de cada día del mes ──
+const corto = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace('.', ',').replace(',0', '')}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));
+function calendarioMes() {
+  const [a, mm] = est.mes.split('-').map(Number);
+  const diasMes = new Date(Date.UTC(a, mm, 0)).getUTCDate();
+  const primero = (new Date(Date.UTC(a, mm - 1, 1)).getUTCDay() + 6) % 7; // lunes = 0
+  const hoy = diaDe(new Date());
+  let lista = delMes().filter((m) => m.tipo && m.monto && !esInterno(m));
+  if (est.filtro !== 'todos') lista = lista.filter((m) => m.ambito === est.filtro);
+  const porDia = {};
+  for (const m of lista) {
+    const k = diaDe(fechaMov(m));
+    const x = (porDia[k] ||= { ing: 0, gas: 0 });
+    x[m.tipo === 'ingreso' ? 'ing' : 'gas'] += Number(m.monto);
+  }
+  const pagos = {};
+  for (const p of est.deudasListas ? proximosPagos() : []) if (p.fecha.startsWith(est.mes) && p.fecha >= hoy) (pagos[p.fecha] ||= []).push(p);
+  const sel = est.diaCal && est.diaCal.startsWith(est.mes) ? est.diaCal : (hoy.startsWith(est.mes) ? hoy : null);
+  const celdas = [];
+  for (let i = 0; i < primero; i++) celdas.push('<span class="cal-vacio"></span>');
+  for (let d = 1; d <= diasMes; d++) {
+    const k = `${est.mes}-${String(d).padStart(2, '0')}`;
+    const x = porDia[k];
+    celdas.push(`
+      <button class="cal-dia ${k === hoy ? 'cal-hoy' : ''} ${k === sel ? 'cal-sel' : ''} ${k > hoy ? 'cal-futuro' : ''}" data-accion="dia-cal" data-dia="${k}">
+        <span class="cal-num">${d}${pagos[k] ? '<i class="cal-pago" title="Pago programado"></i>' : ''}</span>
+        ${x?.ing ? `<span class="cal-ing">+${corto(x.ing)}</span>` : ''}
+        ${x?.gas ? `<span class="cal-gas">−${corto(x.gas)}</span>` : ''}
+      </button>`);
+  }
+  const tot = Object.values(porDia).reduce((t, x) => ({ ing: t.ing + x.ing, gas: t.gas + x.gas }), { ing: 0, gas: 0 });
+  const delDia = sel ? delMes().filter((m) => diaDe(fechaMov(m)) === sel && (est.filtro === 'todos' || m.ambito === est.filtro || esInterno(m))) : [];
+  const pagosDia = sel ? pagos[sel] || [] : [];
+  const xs = sel ? porDia[sel] : null;
+  return `
+    <section class="panel calendario">
+      <div class="cal-semana">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<span>${x}</span>`).join('')}</div>
+      <div class="cal-grilla">${celdas.join('')}</div>
+      <div class="cal-totales">
+        <span>Ingresos <b class="monto-ingreso">${pesos(tot.ing)}</b></span>
+        <span>Gastos <b>${pesos(tot.gas)}</b></span>
+      </div>
+      <p class="ayuda cal-leyenda"><span class="cal-ing">+ingresos</span> · <span class="cal-gas">−gastos</span> · <i class="cal-pago"></i> pago por venir · k = mil, M = millón</p>
+    </section>
+    ${sel ? `
+      <section class="grupo-dia">
+        <h4>${capital(fmtDia.format(new Date(sel + 'T12:00:00-05:00')))}${xs ? ` · <span class="monto-ingreso">+${pesos(xs.ing)}</span> · −${pesos(xs.gas)}` : ''}</h4>
+        ${pagosDia.length ? `<div class="lista">${pagosDia.map((p) => `
+          <button class="fila" data-vista="deudas"><span class="fila-ico">${esc(p.d.icono || '📅')}</span>
+            <span class="fila-texto"><b>${esc(p.d.nombre)}</b><small>📅 Pago por venir</small></span>
+            <span class="monto-fila">${montoPago(p)}</span></button>`).join('')}</div>` : ''}
+        ${delDia.length ? `<div class="lista">${delDia.map(fila).join('')}</div>` : !pagosDia.length ? '<p class="ayuda">No hay movimientos este día.</p>' : ''}
+      </section>` : '<p class="ayuda">Toca un día para ver sus movimientos.</p>'}`;
+}
+
 function vistaMovimientos() {
   const filtros = [['todos', 'Todos'], ['personal', 'Personal'], ['trabajo', 'Trabajo']];
   return `
@@ -700,7 +761,11 @@ function vistaMovimientos() {
         placeholder="Buscar: nombre, nota, categoría o monto" value="${esc(est.busqueda)}" aria-label="Buscar movimientos">
     </label>
     <div class="filtros">${filtros.map(([v, t]) => `<button class="chip ${est.filtro === v ? 'chip-activo' : ''}" data-accion="filtro" data-valor="${v}">${t}</button>`).join('')}</div>
-    <div id="resultados">${listaMovimientos()}</div>`;
+    ${est.busqueda.trim() ? '' : `<div class="segmentado periodo">
+      <button type="button" class="${est.modoMov !== 'calendario' ? 'activo' : ''}" data-accion="modo-mov" data-valor="lista">📋 Lista</button>
+      <button type="button" class="${est.modoMov === 'calendario' ? 'activo' : ''}" data-accion="modo-mov" data-valor="calendario">📅 Calendario</button>
+    </div>`}
+    <div id="resultados">${est.modoMov === 'calendario' && !est.busqueda.trim() ? calendarioMes() : listaMovimientos()}</div>`;
 }
 
 function fila(m) {

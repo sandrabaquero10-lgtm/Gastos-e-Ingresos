@@ -610,3 +610,25 @@ textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento
 .progreso-meta span { background: var(--ingreso); }
 .kpi-ahorro b { color: var(--ingreso); }
 @media (max-width: 899px) { .nav-item { font-size: 10.5px; padding: 7px 2px; } }
+
+/* ── Calendario de movimientos ── */
+.calendario { padding: 14px 10px; }
+.cal-semana, .cal-grilla { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-semana span { text-align: center; font-size: 12px; font-weight: 700; color: var(--tinta-3); padding-bottom: 4px; }
+.cal-dia {
+  min-height: 58px; padding: 5px 2px 4px; border-radius: 10px; background: var(--superficie-2);
+  display: flex; flex-direction: column; align-items: center; gap: 1px; font-variant-numeric: tabular-nums;
+  border: 1.5px solid transparent;
+}
+.cal-futuro { opacity: .6; }
+.cal-num { font-size: 13px; font-weight: 700; color: var(--tinta); position: relative; }
+.cal-hoy .cal-num { color: var(--acento); }
+.cal-hoy { border-color: var(--acento-suave); }
+.cal-sel { border-color: var(--acento); background: var(--acento-suave); opacity: 1; }
+.cal-ing { font-size: 10.5px; font-weight: 700; color: var(--ingreso); line-height: 1.2; }
+.cal-gas { font-size: 10.5px; font-weight: 700; color: var(--tinta-2); line-height: 1.2; }
+.cal-pago { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--alerta); margin-left: 2px; vertical-align: super; }
+.cal-totales { display: flex; justify-content: space-around; margin-top: 12px; font-size: 13px; color: var(--tinta-2); }
+.cal-totales b { margin-left: 4px; }
+.cal-leyenda { text-align: center; font-size: 11.5px; margin: 8px 0 0; }
+.periodo + #resultados, .filtros + .segmentado { margin-top: 10px; }
