@@ -245,6 +245,7 @@ async function cargar() {
   Object.assign(est, d);
   await procesarNuevos();
   await sincronizarServicios().catch((e) => console.error(e));
+  await asegurarFavores().catch((e) => console.error(e));
   prepararGoogle(GOOGLE_CLIENT_ID); // se carga antes, para que la ventana de Google abra al primer toque
   pintar();
 }
@@ -1810,6 +1811,13 @@ async function agregarFactura(id) {
 }
 
 // ── ME PRESTARON PLATA: el ingreso queda en "Favores" y la plata queda como deuda ──
+// Crea "🙏 Favores" (Personal) en ingresos y en gastos si todavía no existen.
+async function asegurarFavores() {
+  for (const tipo of ['ingreso', 'gasto']) {
+    if (est.categorias.some((x) => x.tipo === tipo && x.ambito === 'personal' && normalizarClave(x.nombre) === 'FAVORES')) continue;
+    est.categorias.push(await est.datos.crearCategoria({ nombre: 'Favores', icono: '🙏', ambito: 'personal', tipo, orden: 99 }));
+  }
+}
 async function catFavores() {
   let c = est.categorias.find((x) => x.tipo === 'ingreso' && x.ambito === 'personal' && normalizarClave(x.nombre) === 'FAVORES');
   if (!c) { c = await est.datos.crearCategoria({ nombre: 'Favores', icono: '🙏', ambito: 'personal', tipo: 'ingreso', orden: 99 }); est.categorias.push(c); }
