@@ -1349,7 +1349,7 @@ function vistaDeudas() {
 const metas = () => est.deudas.filter((d) => d.tipo === 'ahorro');
 const esMeta = (id) => deuda(id)?.tipo === 'ahorro';
 const ahorrado = (d) => ahorradoEn(d, movReales());
-const fmtMesAnio = new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const fmtFechaMeta = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 function tarjetaMeta(d) {
   const llevas = ahorrado(d);
@@ -1364,12 +1364,12 @@ function tarjetaMeta(d) {
       <button class="deuda-cab" data-accion="editar-meta" data-id="${d.id}">
         <span class="deuda-ico">${esc(d.icono || '🐷')}</span>
         <span class="deuda-nombre"><b>${esc(d.nombre)}</b>
-          <small>${objetivo ? `Meta ${pesos(objetivo)}${d.proximo_pago ? ` · para ${fmtMesAnio.format(new Date(d.proximo_pago + 'T12:00:00Z'))}` : ''}` : 'Sin meta fija'}</small></span>
+          <small>${objetivo ? `Meta ${pesos(objetivo)}${d.proximo_pago ? ` · para el ${fmtFechaMeta.format(new Date(d.proximo_pago + 'T12:00:00Z'))}` : ''}` : 'Sin meta fija'}</small></span>
         <span class="deuda-falta"><small>Llevas</small><b class="monto-ingreso">${pesos(llevas)}</b></span>
       </button>
       ${objetivo ? `<div class="progreso progreso-meta" role="img" aria-label="Llevas ${Math.round(pct)}%"><span style="width:${pct}%"></span></div>` : ''}
       <p class="deuda-meta">${cumplida ? '🎉 <b>¡Meta cumplida!</b>'
-        : objetivo ? `<b>${Math.round(pct)}%</b> · te faltan ${pesos(objetivo - llevas)}${plan ? ` · aparta <b>${pesos(plan.monto)}</b> al mes (${plan.meses} ${plan.meses === 1 ? 'mes' : 'meses'})` : ''}`
+        : objetivo ? `<b>${Math.round(pct)}%</b> · te faltan ${pesos(objetivo - llevas)}${plan ? (plan.meses === 1 ? ` · aparta <b>${pesos(plan.monto)}</b> antes del ${fmtFechaMeta.format(new Date(d.proximo_pago + 'T12:00:00Z'))}` : ` · aparta <b>${pesos(plan.monto)}</b> al mes (${plan.meses} meses)`) : ''}`
         : 'Ahorro libre, sin meta.'}</p>
       <div class="deuda-pie"><span class="ayuda">${neto > 0 ? `Este mes metiste ${pesos(neto)} 💪` : neto < 0 ? `Este mes sacaste ${pesos(-neto)}` : 'Este mes aún no has ahorrado'}</span><span></span></div>
     </article>`;

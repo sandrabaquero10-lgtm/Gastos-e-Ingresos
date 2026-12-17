@@ -16,7 +16,10 @@ const movs = [
   { deuda_id: 6, tipo: 'gasto', monto: 999, fecha: '2026-12-05T10:00:00Z' },
 ];
 igual(ahorradoEn(meta, movs), 250000, 'ahorrado');
-igual(porMesAhorro(meta, 250000, '2026-12-15'), { meses: 6, monto: 125000 }, 'por mes (dic a may)');
+igual(porMesAhorro(meta, 250000, '2026-12-15'), { meses: 5, monto: 150000 }, 'por mes (15 dic a 30 may: 5 meses)');
+igual(porMesAhorro({ ...meta, saldo: 0, cuota: 270000, proximo_pago: '2027-01-16' }, 0, '2026-12-17'), { meses: 1, monto: 270000 }, 'en un mes es 1 mes');
+igual(porMesAhorro({ ...meta, cuota: 270000, proximo_pago: '2026-12-25' }, 0, '2026-12-17').meses, 1, 'menos de un mes cuenta 1');
+igual(porMesAhorro({ ...meta, cuota: 300000, proximo_pago: '2027-03-17' }, 0, '2026-12-17').meses, 3, 'tres meses');
 igual(porMesAhorro(meta, 1000000, '2026-12-15'), null, 'meta cumplida');
 console.log(`${ok} bien, ${mal} mal`);
 process.exit(mal ? 1 : 0);

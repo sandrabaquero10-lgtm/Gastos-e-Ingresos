@@ -62,12 +62,13 @@ export function ahorradoEn(d, movimientos) {
     .filter((m) => m.deuda_id === d.id && m.monto && new Date(fechaDe(m)).getTime() >= desde)
     .reduce((s, m) => s + (m.tipo === 'ingreso' ? -1 : 1) * Number(m.monto), Number(d.saldo || 0));
 }
-// ¿Cuánto apartar al mes para llegar a la meta a tiempo? (meses que faltan, contando este)
+// ¿Cuánto apartar al mes para llegar a la meta a tiempo?
 export function porMesAhorro(d, ahorrado, hoy) {
   const falta = Number(d.cuota || 0) - ahorrado;
   if (!d.cuota || !d.proximo_pago || falta <= 0) return null;
-  const [a1, m1] = hoy.split('-').map(Number), [a2, m2] = d.proximo_pago.split('-').map(Number);
-  const meses = Math.max(1, (a2 - a1) * 12 + (m2 - m1) + 1);
+  // Meses de verdad que faltan (por días): del 17 dic al 16 ene es 1 mes, no 2.
+  const dias = Math.round((Date.parse(d.proximo_pago + 'T12:00:00Z') - Date.parse(hoy + 'T12:00:00Z')) / 864e5);
+  const meses = Math.max(1, Math.round(dias / 30.44));
   return { meses, monto: Math.ceil(falta / meses / 1000) * 1000 };
 }
 
