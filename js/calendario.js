@@ -18,7 +18,7 @@ export async function buscarCitas(token, palabra, desde, hasta, f = fetch) {
   const citas = [];
   let pagina = '';
   for (let i = 0; i < 10; i++) {
-    const q = new URLSearchParams({ timeMin: desde, timeMax: hasta, singleEvents: 'true', orderBy: 'startTime', maxResults: '250', q: palabra });
+    const q = new URLSearchParams({ timeMin: desde, timeMax: hasta, singleEvents: 'true', orderBy: 'startTime', maxResults: '250' }); // se filtra aquí (con o sin tildes)
     if (pagina) q.set('pageToken', pagina);
     const r = await f(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${q}`, { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 403) throw new Error('Google Calendar no está activado en tu proyecto de Google Cloud (o no diste el permiso).');
