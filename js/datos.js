@@ -59,9 +59,11 @@ function datosNube(sb) {
       const serviciosListos = deudasListas && !(await sb.from('deudas').select('estimado').limit(1)).error;
       // ¿Ya se ejecutó la actualización 06 (deudas que se suman cada semana o mes)?
       const frecuenciaLista = deudasListas && !(await sb.from('deudas').select('frecuencia').limit(1)).error;
+      // ¿Ya se ejecutó la actualización 08 (fotos de facturas)?
+      const facturasListas = !(await sb.from('movimientos').select('adjunto').limit(1)).error;
       return {
         categorias: ok(categorias), reglas: ok(reglas), movimientos: ok(movimientos),
-        deudasListas, serviciosListos, frecuenciaLista,
+        deudasListas, serviciosListos, frecuenciaLista, facturasListas,
         deudas: deudasListas ? deudas.data : [],
         compras: deudasListas ? compras.data : [],
         preferencias: deudasListas ? Object.fromEntries(prefs.data.map((p) => [p.clave, p.valor])) : {},
@@ -86,6 +88,14 @@ function datosNube(sb) {
     async actualizarCompra(id, c) { return ok(await sb.from('deuda_compras').update(c).eq('id', id).select().single()); },
     async borrarCompra(id) { ok(await sb.from('deuda_compras').delete().eq('id', id)); },
     async guardarPreferencia(clave, valor) { ok(await sb.from('preferencias').upsert({ clave, valor })); },
+    // Fotos de facturas (carpeta privada "facturas" de Supabase)
+    async subirFactura(movId, blob) {
+      const ruta = `${movId}-${Date.now()}.jpg`;
+      ok(await sb.storage.from('facturas').upload(ruta, blob, { contentType: 'image/jpeg' }));
+      return ruta;
+    },
+    async urlFactura(ruta) { return ok(await sb.storage.from('facturas').createSignedUrl(ruta, 3600)).signedUrl; },
+    async borrarFactura(ruta) { await sb.storage.from('facturas').remove([ruta]); },
   };
 }
 
@@ -101,7 +111,7 @@ function datosDemo() {
     async sesion() { return sessionStorage.getItem('demo-sesion') ? { user: { email: 'demo@ejemplo.co' } } : null; },
     async entrar() { sessionStorage.setItem('demo-sesion', '1'); },
     async salir() { sessionStorage.removeItem('demo-sesion'); },
-    async cargarTodo() { return { ...structuredClone(db), deudasListas: true, serviciosListos: true, frecuenciaLista: true }; },
+    async cargarTodo() { return { ...structuredClone(db), deudasListas: true, serviciosListos: true, frecuenciaLista: true, facturasListas: true }; },
     async actualizarMovimiento(mid, cambios) {
       const m = db.movimientos.find((x) => x.id === mid);
       Object.assign(m, cambios); guardar(); return structuredClone(m);
@@ -136,6 +146,11 @@ function datosDemo() {
     async actualizarCompra(cid, c) { const x = db.compras.find((k) => k.id === cid); Object.assign(x, c); guardar(); return structuredClone(x); },
     async borrarCompra(cid) { db.compras = db.compras.filter((k) => k.id !== cid); guardar(); },
     async guardarPreferencia(clave, valor) { db.preferencias[clave] = valor; guardar(); },
+    async subirFactura(movId, blob) {
+      return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
+    },
+    async urlFactura(ruta) { return ruta; },
+    async borrarFactura() {},
   };
 }
 

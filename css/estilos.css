@@ -632,3 +632,14 @@ textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento
 .cal-totales b { margin-left: 4px; }
 .cal-leyenda { text-align: center; font-size: 11.5px; margin: 8px 0 0; }
 .periodo + #resultados, .filtros + .segmentado { margin-top: 10px; }
+
+/* Aviso SMS, semana, ahorros, dividir, facturas */
+.aviso-sms { border-left: 4px solid var(--alerta); }
+.pie-der { display: inline-flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+.ahorro-linea { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(0,0,0,.06); }
+.ahorro-linea:first-of-type { border-top: 0; }
+.ahorro-linea .btn { flex: none; }
+.parte { padding: 10px 0; border-bottom: 1px dashed rgba(0,0,0,.12); display: grid; gap: 6px; }
+.resto { font-weight: 700; margin-top: 8px; }
+.ed-factura { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; }
+.factura-img { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 12px; background: #f4f4f4; }

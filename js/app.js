@@ -33,6 +33,7 @@ const est = {
   deudasListas: false,
   serviciosListos: false,
   frecuenciaLista: false,
+  facturasListas: false,
   planCompleto: false,
   modoMov: 'lista',  // movimientos: 'lista' o 'calendario'
   diaCal: null,      // día escogido en el calendario
@@ -404,6 +405,12 @@ raiz.addEventListener('click', async (e) => {
     },
     recargar: () => cargar(),
     'pegar-sms': () => pegarSms(),
+    'sms-ok': async () => { await est.datos.guardarPreferencia('sms_visto', b.dataset.valor); est.preferencias.sms_visto = b.dataset.valor; pintar(true); },
+    dividir: () => dividirMovimiento(id),
+    'agregar-factura': () => agregarFactura(id),
+    'ver-factura': () => verFactura(id),
+    'meter-ahorro': () => moverAhorro(Number(id)),
+    'sacar-ahorro': () => moverAhorro(Number(id), true),
     'respaldo-drive': () => respaldarEnDrive(),
     'respaldo-descargar': () => descargarRespaldo(),
     'nueva-cat': () => nuevaCategoria(),
@@ -485,8 +492,11 @@ function vistaBandeja() {
     return `
       <header class="cabecera"><h1>Bandeja</h1></header>
       ${tarjetaSaldo()}
+      ${avisoSinSms()}
       ${avisoMesPasado()}
+      ${tarjetaSemana()}
       ${avisoPagos()}
+      ${avisoAhorros()}
       ${avisoPresupuesto()}
       ${avisoRespaldo()}
       <div class="vacio">
@@ -503,8 +513,11 @@ function vistaBandeja() {
       <button class="btn-icono" data-accion="recargar" aria-label="Actualizar"><svg viewBox="0 0 24 24" class="ico"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </header>
     ${tarjetaSaldo()}
+    ${avisoSinSms()}
     ${avisoMesPasado()}
+    ${tarjetaSemana()}
     ${avisoPagos()}
+    ${avisoAhorros()}
     ${avisoPresupuesto()}
     ${avisoRespaldo()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
@@ -601,7 +614,11 @@ function tarjeta(m) {
         <button class="btn-interno" data-accion="interno" data-id="${m.id}">🔄 Es entre mis cuentas <small>(no cuenta como ${m.tipo === 'ingreso' ? 'ingreso' : 'gasto'})</small></button>` : ''}
       <div class="tarjeta-pie">
         <button class="enlace" data-accion="original">Ver mensaje original</button>
-        <button class="enlace" data-accion="editar" data-id="${m.id}">Editar</button>
+        <span class="pie-der">
+          ${esInterno(m) || m.subtipo === 'bolsillo' ? '' : `<button class="enlace" data-accion="dividir" data-id="${m.id}">✂️ Dividir</button>`}
+          ${est.facturasListas ? `<button class="enlace" data-accion="${m.adjunto ? 'ver-factura' : 'agregar-factura'}" data-id="${m.id}">🧾 ${m.adjunto ? 'Factura' : '+ Factura'}</button>` : ''}
+          <button class="enlace" data-accion="editar" data-id="${m.id}">Editar</button>
+        </span>
       </div>
       <p class="texto-sms original">${esc(m.texto_original)}</p>
     </article>`;
@@ -777,7 +794,7 @@ function fila(m) {
       <span class="fila-ico">${m.deuda_id && esMeta(m.deuda_id) ? esc(deuda(m.deuda_id).icono || '🐷') : '🔄'}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>${m.deuda_id && esMeta(m.deuda_id) ? `🐷 ${m.tipo === 'ingreso' ? 'Sacaste de' : 'Ahorro ·'} ${esc(deuda(m.deuda_id).nombre)}` : 'Entre mis cuentas'}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${m.adjunto ? '🧾 ' : ''}${m.deuda_id && esMeta(m.deuda_id) ? `🐷 ${m.tipo === 'ingreso' ? 'Sacaste de' : 'Ahorro ·'} ${esc(deuda(m.deuda_id).nombre)}` : 'Entre mis cuentas'}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
         <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-interno">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
@@ -788,7 +805,7 @@ function fila(m) {
       <span class="fila-ico ${m.ambito ? 'ico-' + m.ambito : ''}">${sinClasificar ? '•' : esc(c?.icono || '•')}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>${sinClasificar ? '<span class="pend">Por clasificar</span>' : m.deuda_id ? (m.tipo === 'ingreso' ? `🤝 Pago de ${esc(deuda(m.deuda_id)?.nombre || 'alguien que te debe')}` : `💳 Abono a ${esc(deuda(m.deuda_id)?.nombre || 'una deuda')}`) : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${m.adjunto ? '🧾 ' : ''}${sinClasificar ? '<span class="pend">Por clasificar</span>' : m.deuda_id ? (m.tipo === 'ingreso' ? `🤝 Pago de ${esc(deuda(m.deuda_id)?.nombre || 'alguien que te debe')}` : `💳 Abono a ${esc(deuda(m.deuda_id)?.nombre || 'una deuda')}`) : `${m.ambito === 'trabajo' ? 'Trabajo' : 'Personal'} · ${esc(c?.nombre || '')}`}${m.origen === 'manual' ? ' · Manual' : ''}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
         <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-${m.tipo}">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
@@ -1436,6 +1453,10 @@ function tarjetaMeta(d) {
       <p class="deuda-meta">${cumplida ? '🎉 <b>¡Meta cumplida!</b>'
         : objetivo ? `<b>${Math.round(pct)}%</b> · te faltan ${pesos(objetivo - llevas)}${plan ? (plan.meses === 1 ? ` · aparta <b>${pesos(plan.monto)}</b> antes del ${fmtFechaMeta.format(new Date(d.proximo_pago + 'T12:00:00Z'))}` : ` · aparta <b>${pesos(plan.monto)}</b> al mes (${plan.meses} meses)`) : ''}`
         : 'Ahorro libre, sin meta.'}</p>
+      <div class="botones-fila">
+        <button class="btn btn-primario btn-chico" data-accion="meter-ahorro" data-id="${d.id}">➕ Metí plata</button>
+        <button class="btn btn-suave btn-chico" data-accion="sacar-ahorro" data-id="${d.id}">➖ Saqué</button>
+      </div>
       <div class="deuda-pie"><span class="ayuda">${neto > 0 ? `Este mes metiste ${pesos(neto)} 💪` : neto < 0 ? `Este mes sacaste ${pesos(-neto)}` : 'Este mes aún no has ahorrado'}</span><span></span></div>
     </article>`;
 }
@@ -1456,7 +1477,7 @@ function vistaAhorros() {
     ${!lista.length ? `
       <div class="vacio"><div class="vacio-ico">🐷</div><h2>Empieza a ahorrar</h2>
         <p>Crea una meta (un viaje, emergencias, algo que quieras comprar) y la app te dice cuánto llevas y cuánto apartar cada mes.</p>
-        <p class="ayuda">Cuando pases plata a tu <b>bolsillo de Bancolombia</b> y llegue el SMS, en la Bandeja toca <b>"🐷 Lo pasé a mis ahorros"</b>. No cuenta como gasto.</p>
+        <p class="ayuda">Cuando pases plata a tu <b>bolsillo de Bancolombia</b>, toca <b>"➕ Metí plata"</b> en la meta. No cuenta como gasto.</p>
         <button class="btn btn-primario" data-accion="nueva-meta">Crear mi primera meta</button></div>` : `
     <section class="kpis">
       <div class="kpi kpi-balance kpi-ahorro"><small>Tienes ahorrado</small><b>${pesos(total)}</b></div>
@@ -1464,7 +1485,7 @@ function vistaAhorros() {
       <div class="kpi"><small>Sacaste este mes</small><b>${pesos(sacaste)}</b></div>
     </section>
     <div class="lista-deudas">${lista.map(tarjetaMeta).join('')}</div>
-    <p class="ayuda">💡 Cuando pases plata a un bolsillo (o la saques), en la Bandeja toca <b>"🐷 Lo pasé a mis ahorros"</b> o <b>"🐷 Lo saqué de mis ahorros"</b>. No cuenta como gasto ni como ingreso.</p>`}`;
+    <p class="ayuda">💡 Como los bolsillos no mandan SMS, cuando pases plata toca <b>"➕ Metí plata"</b> (o <b>"➖ Saqué"</b>) en la meta. No cuenta como gasto ni como ingreso.</p>`}`;
 }
 
 // Crear / editar una meta. Devuelve la meta (o null).
@@ -1559,6 +1580,229 @@ async function trasAhorro(m, d) {
   if (m.tipo === 'ingreso') aviso(`Sacaste ${pesos(m.monto)} de ${d.nombre} · quedan ${pesos(llevas)}`);
   else if (objetivo && llevas >= objetivo) aviso(`🎉 ¡Cumpliste tu meta ${d.nombre}! Llevas ${pesos(llevas)}`);
   else aviso(`🐷 ¡Bien! Llevas ${pesos(llevas)}${objetivo ? ` de ${pesos(objetivo)} (${Math.round((llevas / objetivo) * 100)}%)` : ''} en ${d.nombre}`);
+  pintar(true);
+}
+
+// ── AVISO: ¿se dejaron de recibir los SMS? ──
+const DIAS_SIN_SMS = 3;
+function avisoSinSms() {
+  const sms = est.movimientos.filter((m) => m.origen === 'sms' && m.creado_en);
+  if (!sms.length) return '';
+  const ultimo = sms.reduce((a, m) => (m.creado_en > a ? m.creado_en : a), '');
+  const dias = diasDesde(ultimo);
+  if (dias < DIAS_SIN_SMS || est.preferencias.sms_visto === ultimo) return '';
+  return `
+    <section class="panel aviso-sms">
+      <h3>📵 Hace ${dias} días no llega ningún SMS del banco</h3>
+      <p class="ayuda">Si hiciste compras o transferencias, puede que MacroDroid se haya detenido (a veces el celular lo cierra para ahorrar batería). Ábrelo y revisa que la macro esté encendida.</p>
+      <div class="botones-fila">
+        <button class="btn btn-suave" data-accion="sms-ok" data-valor="${esc(ultimo)}">No he tenido movimientos</button>
+        <button class="btn btn-primario" data-accion="pegar-sms">📋 Pegar un SMS</button>
+      </div>
+    </section>`;
+}
+
+// ── TU SEMANA (lunes a hoy, comparado con los mismos días de la semana pasada) ──
+const sumarDiasF = (f, n) => new Date(Date.parse(f + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+function datosSemana() {
+  const hoy = diaDe(new Date());
+  const dow = (new Date(hoy + 'T12:00:00Z').getUTCDay() + 6) % 7; // lunes = 0
+  const lunes = sumarDiasF(hoy, -dow), lunesAntes = sumarDiasF(lunes, -7), hastaAntes = sumarDiasF(hoy, -7);
+  const movs = planos().filter((m) => m.tipo);
+  const rango = (a, b) => movs.filter((m) => m.dia >= a && m.dia <= b);
+  const esta = rango(lunes, hoy), antes = rango(lunesAntes, hastaAntes);
+  const suma = (l, t) => l.filter((m) => m.tipo === t).reduce((s, m) => s + m.monto, 0);
+  const porCat = {};
+  for (const m of esta) if (m.tipo === 'gasto' && m.cat != null && m.cat !== catDeudas()?.id) porCat[m.cat] = (porCat[m.cat] || 0) + m.monto;
+  const top = Object.entries(porCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  return { lunes, hoy, dias: dow + 1, gas: suma(esta, 'gasto'), ing: suma(esta, 'ingreso'), gasAntes: suma(antes, 'gasto'), top };
+}
+function tarjetaSemana() {
+  const s = datosSemana();
+  if (!s.gas && !s.ing) return '';
+  const pct = s.gasAntes > 0 ? Math.round(((s.gas - s.gasAntes) / s.gasAntes) * 100) : null;
+  const pres = estadoPresupuestos(mesDe(new Date()));
+  const ojo = pres.filter((x) => x.pct >= 80);
+  return `
+    <section class="panel semana">
+      <div class="panel-cab"><h3>📆 Tu semana</h3><small class="ayuda">${s.dias === 1 ? 'hoy lunes' : `lunes ${Number(s.lunes.slice(8))} a hoy`}</small></div>
+      <div class="comparar">
+        <div><small>Gastaste</small><b>${pesos(s.gas)}</b>${pct == null ? '' : `${flecha(pct, false)}<small class="antes">semana pasada ${pesos(s.gasAntes)}</small>`}</div>
+        <div><small>Te entró</small><b class="monto-ingreso">${pesos(s.ing)}</b></div>
+      </div>
+      ${s.top.length ? `<p class="ayuda">En lo que más gastaste: ${s.top.map(([c, v]) => `<b>${esc(etiquetaCat(c))}</b> ${pesos(v)}`).join(' · ')}</p>` : ''}
+      ${pres.length ? `<p class="ayuda">${ojo.length ? `🎯 Ojo con ${ojo.map((x) => `<b>${esc(etiquetaCat(x.cat))}</b> (${x.pct}%)`).join(', ')}` : '🎯 Vas bien con tus presupuestos del mes 👍'}</p>` : ''}
+    </section>`;
+}
+
+// ── AHORROS EN LA BANDEJA: cuánto te falta apartar este mes ──
+function avisoAhorros() {
+  const hoy = diaDe(new Date());
+  const lineas = [];
+  for (const d of metas()) {
+    const llevas = ahorrado(d);
+    const neto = movReales().filter((m) => m.deuda_id === d.id && mesDe(fechaMov(m)) === hoy.slice(0, 7))
+      .reduce((s, m) => s + (m.tipo === 'ingreso' ? -1 : 1) * Number(m.monto), 0);
+    const plan = porMesAhorro(d, llevas - neto, hoy); // calculado con lo que tenías al empezar el mes
+    if (!plan) continue;
+    const falta = plan.meses === 1 ? Number(d.cuota) - llevas : plan.monto - neto;
+    if (falta <= 0) continue;
+    lineas.push({ d, falta, antes: plan.meses === 1 });
+  }
+  if (!lineas.length) return '';
+  return `
+    <section class="panel aviso-ahorro">
+      <h3>🐷 Tus ahorros</h3>
+      ${lineas.map(({ d, falta, antes }) => `
+        <div class="ahorro-linea">
+          <span>${esc(d.icono || '🐷')} ${antes ? `Te faltan <b>${pesos(falta)}</b> para <b>${esc(d.nombre)}</b> antes del ${diaCorto(d.proximo_pago)}` : `Este mes te faltan <b>${pesos(falta)}</b> para <b>${esc(d.nombre)}</b>`}</span>
+          <button class="btn btn-suave btn-chico" data-accion="meter-ahorro" data-id="${d.id}">Ya aparté</button>
+        </div>`).join('')}
+    </section>`;
+}
+
+// Meter o sacar plata de un ahorro a mano (los bolsillos no mandan SMS).
+async function moverAhorro(metaId, sacar = false) {
+  const d = deuda(metaId);
+  const promesa = dialogo({
+    titulo: `${esc(d.icono || '🐷')} ${sacar ? 'Saqué de' : 'Metí a'} ${esc(d.nombre)}`,
+    cuerpo: `
+      <label class="campo-monto">¿Cuánto?${campoPesos('monto', null, 'required')}</label>
+      <label>¿Cuándo?<input name="fecha" type="datetime-local" required value="${aInputFecha(new Date())}"></label>
+      <label>Nota (opcional)<input name="nota" placeholder="${sacar ? 'Ej: para el médico' : 'Ej: de la quincena'}"></label>
+      <p class="ayuda">💡 ${sacar ? 'Vuelve a tu saldo disponible.' : 'Sale de tu saldo disponible y pasa a tu ahorro.'} No cuenta como gasto ni como ingreso.</p>`,
+    aceptar: sacar ? 'Guardar' : '🐷 Guardar',
+  });
+  formatearPesos(dialogo.ultimo);
+  const r = await promesa;
+  if (!r) return;
+  const monto = aNumero(r.monto);
+  if (!monto) return aviso('Escribe cuánto', 'error');
+  const m = await est.datos.crearMovimiento({
+    origen: 'manual', estado: 'clasificado', tipo: sacar ? 'ingreso' : 'gasto', subtipo: 'entre_cuentas',
+    monto, contraparte: `Bolsillo ${d.nombre}`, fecha: deInputFecha(r.fecha), deuda_id: d.id, nota: r.nota.trim() || null, pregunta: false,
+  });
+  est.movimientos.unshift(m);
+  est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
+  await trasAhorro(m, d);
+}
+
+// ── DIVIDIR un movimiento en varias partes (cada una con su categoría) ──
+async function dividirMovimiento(id) {
+  const m = est.movimientos.find((x) => x.id === id);
+  const total = Number(m.monto);
+  const opciones = (sel) => ['personal', 'trabajo'].map((a) => `
+    <optgroup label="${a === 'trabajo' ? 'Trabajo' : 'Personal'}">${est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === a && !c.especial)
+      .map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icono)} ${esc(c.nombre)}</option>`).join('')}</optgroup>`).join('');
+  const filaParte = (i, monto, cat) => `
+    <div class="parte" data-parte="${i}">
+      <div class="dos">
+        <label class="campo-monto">Parte ${i + 1}${campoPesos('m' + i, monto)}</label>
+        <label>Categoría<select name="c${i}"><option value="">Escoge…</option>${opciones(cat)}</select></label>
+      </div>
+      <input name="n${i}" placeholder="Nota (opcional), ej: aseo">
+    </div>`;
+  const promesa = dialogo({
+    titulo: '✂️ Dividir movimiento',
+    cuerpo: `
+      <p class="ayuda"><b>${esc(m.contraparte || '')}</b> · ${pesos(total)}. Reparte el valor en partes, cada una con su categoría.</p>
+      <div id="partes">${filaParte(0, null, m.categoria_id)}${filaParte(1, null, null)}</div>
+      <button type="button" class="enlace" id="mas-parte">+ Agregar otra parte</button>
+      <p class="resto" id="resto"></p>`,
+    aceptar: 'Dividir',
+  });
+  const dl = dialogo.ultimo;
+  let n = 2;
+  const valores = () => [...Array(n).keys()].map((i) => aNumero(dl.querySelector(`[name=m${i}]`)?.value));
+  const pintarResto = () => {
+    const resto = total - valores().reduce((s, v) => s + v, 0);
+    const p = dl.querySelector('#resto');
+    p.textContent = resto === 0 ? '✓ Todo repartido' : resto > 0 ? `Falta repartir ${pesos(resto)}` : `Te pasaste por ${pesos(-resto)}`;
+    p.className = 'resto ' + (resto === 0 ? 'monto-ingreso' : 'tarde');
+  };
+  dl.querySelector('#mas-parte').addEventListener('click', () => {
+    dl.querySelector('#partes').insertAdjacentHTML('beforeend', filaParte(n++, null, null));
+    formatearPesos(dl.querySelector('#partes').lastElementChild); pintarResto();
+  });
+  dl.addEventListener('input', pintarResto);
+  formatearPesos(dl); pintarResto();
+  dl._recoger = () => ({ n });
+  const r = await promesa;
+  if (!r) return;
+  const partes = [...Array(r.n).keys()].map((i) => ({ monto: aNumero(r['m' + i]), cat: Number(r['c' + i]) || null, nota: (r['n' + i] || '').trim() }))
+    .filter((p) => p.monto > 0);
+  if (partes.length < 2) return aviso('Escribe al menos dos partes', 'error');
+  if (partes.reduce((s, p) => s + p.monto, 0) !== total) return aviso(`Las partes deben sumar ${pesos(total)}`, 'error');
+  if (partes.some((p) => !p.cat)) return aviso('Escoge la categoría de cada parte', 'error');
+  const nota = (p) => [p.nota, `parte de ${pesos(total)}`].filter(Boolean).join(' · ');
+  const [primera, ...resto] = partes;
+  Object.assign(m, await est.datos.actualizarMovimiento(m.id, {
+    monto: primera.monto, categoria_id: primera.cat, ambito: categoria(primera.cat).ambito, estado: 'clasificado', nota: nota(primera),
+  }));
+  for (const p of resto) {
+    est.movimientos.push(await est.datos.crearMovimiento({
+      origen: 'manual', estado: 'clasificado', tipo: m.tipo, subtipo: m.subtipo, monto: p.monto, contraparte: m.contraparte,
+      fecha: fechaMov(m), ambito: categoria(p.cat).ambito, categoria_id: p.cat, nota: nota(p), pregunta: false,
+    }));
+  }
+  est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
+  delete est.notas[id]; delete est.catTarjeta[id];
+  aviso(`✂️ Dividido en ${partes.length} partes`);
+  pintar(true);
+}
+
+// ── FOTOS DE FACTURAS ──
+// Achica la foto (máx. 1400 px, JPG) para que suba rápido y no ocupe mucho.
+async function achicarFoto(archivo) {
+  const img = await createImageBitmap(archivo);
+  const k = Math.min(1, 1400 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.75));
+}
+async function guardarFactura(m, archivo) {
+  cargando('Guardando la foto…');
+  try {
+    const ruta = await est.datos.subirFactura(m.id, await achicarFoto(archivo));
+    const antes = m.adjunto;
+    Object.assign(m, await est.datos.actualizarMovimiento(m.id, { adjunto: ruta }));
+    if (antes) await est.datos.borrarFactura(antes).catch(() => {});
+  } finally { cargando(null); }
+  aviso('🧾 Factura guardada');
+}
+async function verFactura(id) {
+  const m = est.movimientos.find((x) => x.id === id);
+  const url = await est.datos.urlFactura(m.adjunto);
+  const r = await dialogo({
+    titulo: `🧾 ${esc(m.contraparte || 'Factura')}`,
+    cuerpo: `<img class="factura-img" src="${esc(url)}" alt="Foto de la factura">
+      <p class="ayuda">${pesos(m.monto)} · ${fmtCorta.format(new Date(fechaMov(m)))}</p>
+      <a class="btn btn-suave btn-ancho" href="${esc(url)}" target="_blank" rel="noopener" download="factura.jpg">Abrir / descargar</a>`,
+    aceptar: 'Cerrar',
+    peligro: 'Quitar foto',
+  });
+  if (r?.__peligro && confirm('¿Quitar la foto de esta factura?')) {
+    const ruta = m.adjunto;
+    Object.assign(m, await est.datos.actualizarMovimiento(m.id, { adjunto: null }));
+    await est.datos.borrarFactura(ruta).catch(() => {});
+    aviso('Foto quitada'); pintar(true);
+  }
+}
+// Botón "agregar factura" desde cualquier lado (abre la cámara o la galería).
+function pedirFoto() {
+  return new Promise((ok) => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = 'image/*';
+    i.onchange = () => ok(i.files[0] || null);
+    i.click();
+  });
+}
+async function agregarFactura(id) {
+  if (!est.facturasListas) return aviso('Primero ejecuta la actualización 08 en Supabase', 'error');
+  const archivo = await pedirFoto();
+  if (!archivo) return;
+  await guardarFactura(est.movimientos.find((x) => x.id === id), archivo);
   pintar(true);
 }
 
@@ -2578,6 +2822,12 @@ async function abrirEditor(m) {
         .filter((d) => seSuma(d) || falta(d) > 0 || d.id === base.deuda_id)
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       <label>Nota (opcional)<input name="nota" placeholder="¿De qué fue?" value="${esc(base.nota || '')}"></label>
+      ${est.facturasListas ? `<div class="ed-factura">
+        <span>🧾 Factura: <b id="ed-fac-txt">${base.adjunto ? 'tiene foto' : 'sin foto'}</b></span>
+        ${base.adjunto ? '<button type="button" class="enlace" id="ed-fac-ver">Ver</button>' : ''}
+        <button type="button" class="enlace" id="ed-fac">${base.adjunto ? 'Cambiar' : '📷 Agregar foto'}</button>
+      </div>` : ''}
+      ${!nuevo && base.tipo && !esInterno(base) && !base.deuda_id ? '<button type="button" class="enlace" id="ed-dividir">✂️ Dividir en varias categorías</button>' : ''}
       ${base.texto_original ? `<details class="original-det"><summary>Mensaje original</summary><p class="texto-sms">${esc(base.texto_original)}</p></details>` : ''}`,
     aceptar: nuevo ? 'Agregar' : 'Guardar',
     peligro: nuevo ? null : 'Eliminar',
@@ -2614,6 +2864,13 @@ async function abrirEditor(m) {
   d.querySelector('#ed-deuda')?.addEventListener('change', (e) => { deudaSel = Number(e.target.value) || null; pintarEd(); });
   d.querySelector('#ed-cobro')?.addEventListener('change', (e) => { cobroSel = Number(e.target.value) || null; pintarEd(); });
   d._recoger = () => ({ tipo, ambito, categoria_id: catId, interno });
+  let fotoNueva = null;
+  d.querySelector('#ed-fac')?.addEventListener('click', async () => {
+    const f = await pedirFoto();
+    if (f) { fotoNueva = f; d.querySelector('#ed-fac-txt').textContent = '📷 foto lista (se guarda al guardar)'; }
+  });
+  d.querySelector('#ed-fac-ver')?.addEventListener('click', () => { d.close(); verFactura(m.id); });
+  d.querySelector('#ed-dividir')?.addEventListener('click', () => { d.close(); dividirMovimiento(m.id); });
   pintarEd();
   if (nuevo) setTimeout(() => inMonto.focus(), 50);
 
@@ -2646,6 +2903,10 @@ async function abrirEditor(m) {
     Object.assign(m, guardado);
   }
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
+  if (fotoNueva) {
+    try { await guardarFactura(est.movimientos.find((x) => x.id === guardado.id) || guardado, fotoNueva); }
+    catch (e) { aviso('No se pudo guardar la foto: ' + e.message, 'error'); }
+  }
   if (deudaId && deudaId !== base.deuda_id && r.interno) return trasAhorro(guardado, deuda(deudaId));
   if (deudaId && deudaId !== base.deuda_id && r.tipo === 'ingreso') return trasCobro(guardado, deuda(deudaId));
   if (deudaId && deudaId !== base.deuda_id) {
