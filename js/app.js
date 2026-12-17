@@ -420,6 +420,7 @@ raiz.addEventListener('click', async (e) => {
     abonar: () => abonar(id, Number(b.dataset.deuda)),
     'elegir-deuda': () => elegirDeuda(id),
     'elegir-cobro': () => elegirCobro(id),
+    'me-prestaron': () => meprestaron(id),
     cobrar: () => cobrar(id, Number(b.dataset.deuda)),
     'nuevo-me-deben': () => editarMeDeben(null),
     'nueva-meta': () => editarMeta(null),
@@ -610,6 +611,8 @@ function tarjeta(m) {
         <button class="btn-interno btn-deuda" data-accion="elegir-meta" data-id="${m.id}">🐷 ${m.tipo === 'ingreso' ? 'Lo saqué de mis ahorros' : 'Lo pasé a mis ahorros'}</button>` : ''}
       ${puedeSerCobro ? `
         <button class="btn-interno btn-deuda" data-accion="elegir-cobro" data-id="${m.id}">🤝 Me pagó alguien que me debe</button>` : ''}
+      ${m.tipo === 'ingreso' && est.deudasListas ? `
+        <button class="btn-interno btn-deuda" data-accion="me-prestaron" data-id="${m.id}">💸 Me prestaron esta plata</button>` : ''}
       ${puedeSerInterno && !sugInterno ? `
         <button class="btn-interno" data-accion="interno" data-id="${m.id}">🔄 Es entre mis cuentas <small>(no cuenta como ${m.tipo === 'ingreso' ? 'ingreso' : 'gasto'})</small></button>` : ''}
       <div class="tarjeta-pie">
@@ -1806,6 +1809,63 @@ async function agregarFactura(id) {
   pintar(true);
 }
 
+// ── ME PRESTARON PLATA: el ingreso queda en "Favores" y la plata queda como deuda ──
+async function catFavores() {
+  let c = est.categorias.find((x) => x.tipo === 'ingreso' && x.ambito === 'personal' && normalizarClave(x.nombre) === 'FAVORES');
+  if (!c) { c = await est.datos.crearCategoria({ nombre: 'Favores', icono: '🙏', ambito: 'personal', tipo: 'ingreso', orden: 99 }); est.categorias.push(c); }
+  else if (!c.activa) Object.assign(c, await est.datos.actualizarCategoria(c.id, { activa: true }));
+  return c;
+}
+async function meprestaron(movId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const monto = Number(m.monto);
+  const personas = soloDeudas().filter((d) => d.tipo === 'persona' && !seSuma(d));
+  const sugerido = titulo(normalizarClave(m.contraparte || '').split(' ').slice(0, 2).join(' ').toLowerCase());
+  const promesa = dialogo({
+    titulo: '💸 Me prestaron esta plata',
+    cuerpo: `
+      <p class="ayuda">${pesos(monto)} · ${esc(m.contraparte || '')}. Queda en tus ingresos como <b>🙏 Favores</b> y se suma a lo que debes.</p>
+      <p><b>¿Quién te la prestó?</b></p>
+      <div class="opciones-deuda">
+        ${personas.map((d) => `
+          <label class="opcion"><input type="radio" name="quien" value="${d.id}">
+            <span>👤 <b>${esc(d.nombre)}</b> <small>ya le debes ${pesos(Math.max(0, falta(d)))}</small></span></label>`).join('')}
+        <label class="opcion"><input type="radio" name="quien" value="nueva" checked><span>➕ <b>Alguien nuevo</b></span></label>
+      </div>
+      <div class="campo-nueva">
+        <label>¿Cómo se llama?<input name="nombre" value="${esc(sugerido)}" placeholder="Ej: Mi mamá"></label>
+        <label>¿Cuándo le vas a pagar? (opcional)<input name="proximo_pago" type="date"></label>
+      </div>`,
+    aceptar: 'Guardar',
+  });
+  const dl = dialogo.ultimo;
+  const pintarNueva = () => { dl.querySelector('.campo-nueva').hidden = dl.querySelector('[name=quien]:checked')?.value !== 'nueva'; };
+  dl.addEventListener('change', pintarNueva); pintarNueva();
+  const r = await promesa;
+  if (!r) return;
+  let d;
+  if (r.quien === 'nueva') {
+    const nombre = (r.nombre || '').trim();
+    if (!nombre) return aviso('Escribe quién te prestó', 'error');
+    const ahora = new Date(); ahora.setSeconds(0, 0);
+    d = await est.datos.crearDeuda({
+      nombre, tipo: 'persona', icono: '👤', saldo: monto, saldo_desde: ahora.toISOString(),
+      proximo_pago: r.proximo_pago || null, claves: [normalizarClave(nombre).split(' ')[0]].filter(Boolean), orden: est.deudas.length + 1,
+    });
+    est.deudas.push(d);
+  } else {
+    d = deuda(Number(r.quien));
+    Object.assign(d, await est.datos.actualizarDeuda(d.id, { saldo: Number(d.saldo || 0) + monto }));
+  }
+  const cat = await catFavores();
+  const cambios = { estado: 'clasificado', ambito: 'personal', categoria_id: cat.id, nota: [est.notas[movId]?.trim(), `Préstamo de ${d.nombre}`].filter(Boolean).join(' · ') };
+  Object.assign(m, await est.datos.actualizarMovimiento(movId, cambios));
+  delete est.notas[movId]; delete est.ambitoTarjeta[movId]; delete est.catTarjeta[movId];
+  aviso(`💸 Listo · ahora le debes ${pesos(Math.max(0, falta(d)))} a ${d.nombre}`);
+  est.vista = 'deudas';
+  pintar();
+}
+
 // ── TE DEBEN ──
 const catCobros = () => est.categorias.find((c) => c.especial === 'cobros');
 const meDeben = () => est.deudas.filter((d) => d.tipo === 'me_deben');
@@ -2828,6 +2888,7 @@ async function abrirEditor(m) {
         <button type="button" class="enlace" id="ed-fac">${base.adjunto ? 'Cambiar' : '📷 Agregar foto'}</button>
       </div>` : ''}
       ${!nuevo && base.tipo && !esInterno(base) && !base.deuda_id ? '<button type="button" class="enlace" id="ed-dividir">✂️ Dividir en varias categorías</button>' : ''}
+      ${!nuevo && base.tipo === 'ingreso' && !esInterno(base) && !base.deuda_id && est.deudasListas ? '<button type="button" class="enlace" id="ed-prestamo">💸 Fue plata que me prestaron</button>' : ''}
       ${base.texto_original ? `<details class="original-det"><summary>Mensaje original</summary><p class="texto-sms">${esc(base.texto_original)}</p></details>` : ''}`,
     aceptar: nuevo ? 'Agregar' : 'Guardar',
     peligro: nuevo ? null : 'Eliminar',
@@ -2871,6 +2932,7 @@ async function abrirEditor(m) {
   });
   d.querySelector('#ed-fac-ver')?.addEventListener('click', () => { d.close(); verFactura(m.id); });
   d.querySelector('#ed-dividir')?.addEventListener('click', () => { d.close(); dividirMovimiento(m.id); });
+  d.querySelector('#ed-prestamo')?.addEventListener('click', () => { d.close(); meprestaron(m.id); });
   pintarEd();
   if (nuevo) setTimeout(() => inMonto.focus(), 50);
 
