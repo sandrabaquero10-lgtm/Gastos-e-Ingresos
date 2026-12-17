@@ -1619,25 +1619,33 @@ async function elegirCobro(movId) {
     if (!r) return;
     if (r.quien !== 'nueva') elegido = deuda(Number(r.quien));
   }
+  let recien = false;
   if (!elegido) {
     const nombre = titulo(normalizarClave(m.contraparte || '').split(' ').slice(0, 2).join(' '));
     elegido = await editarMeDeben(null, { nombre, despuesDe: Number(m.monto) });
     if (!elegido) return;
+    recien = true; // ya escribiste lo que debe DESPUÉS de este pago
   }
-  await cobrar(movId, elegido.id);
+  await cobrar(movId, elegido.id, recien);
 }
 
 // Une un ingreso a la persona que te debe y avisa cuánto queda.
-async function cobrar(movId, deudaId) {
+async function cobrar(movId, deudaId, recien = false) {
   const m = est.movimientos.find((x) => x.id === movId);
   const d = deuda(deudaId);
   const cambios = { estado: 'clasificado', ambito: 'personal', categoria_id: catCobros()?.id ?? null, deuda_id: d.id };
   if (est.notas[movId] !== undefined) cambios.nota = est.notas[movId].trim() || null;
   Object.assign(m, await est.datos.actualizarMovimiento(movId, cambios));
   delete est.notas[movId]; delete est.ambitoTarjeta[movId]; delete est.catTarjeta[movId];
-  await trasCobro(m, d);
+  await trasCobro(m, d, recien);
 }
-async function trasCobro(m, d) {
+async function trasCobro(m, d, recien = false) {
+  // Si el pago es de antes de la fecha en que anotaste lo que te debía, igual se descuenta
+  // (si no, no contaría). Excepto cuando acabas de crear a la persona "después de este pago".
+  const base = new Date(d.saldo_desde); base.setSeconds(0, 0);
+  if (!recien && new Date(fechaMov(m)).getTime() < base.getTime()) {
+    Object.assign(d, await est.datos.actualizarDeuda(d.id, { saldo: Number(d.saldo || 0) - Number(m.monto) }));
+  }
   const clave = m.origen === 'sms' ? normalizarClave(m.contraparte) : '';
   if (clave && !sugerirDeuda(m.contraparte, [d])) Object.assign(d, await est.datos.actualizarDeuda(d.id, { claves: [...(d.claves || []), clave] }));
   const e = debeHoy(d);
