@@ -1811,11 +1811,12 @@ async function agregarFactura(id) {
 }
 
 // ── ME PRESTARON PLATA: el ingreso queda en "Favores" y la plata queda como deuda ──
-// Crea "🙏 Favores" (Personal) en ingresos y en gastos si todavía no existen.
+// Categorías personales que se crean solas si todavía no existen.
+const CATS_FIJAS = [['Favores', '🙏', 'ingreso'], ['Favores', '🙏', 'gasto'], ['Regalos', '🎁', 'gasto']];
 async function asegurarFavores() {
-  for (const tipo of ['ingreso', 'gasto']) {
-    if (est.categorias.some((x) => x.tipo === tipo && x.ambito === 'personal' && normalizarClave(x.nombre) === 'FAVORES')) continue;
-    est.categorias.push(await est.datos.crearCategoria({ nombre: 'Favores', icono: '🙏', ambito: 'personal', tipo, orden: 99 }));
+  for (const [nombre, icono, tipo] of CATS_FIJAS) {
+    if (est.categorias.some((x) => x.tipo === tipo && x.ambito === 'personal' && normalizarClave(x.nombre) === normalizarClave(nombre))) continue;
+    est.categorias.push(await est.datos.crearCategoria({ nombre, icono, ambito: 'personal', tipo, orden: 99 }));
   }
 }
 async function catFavores() {
