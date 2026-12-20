@@ -1812,7 +1812,7 @@ async function agregarFactura(id) {
 
 // ── ME PRESTARON PLATA: el ingreso queda en "Favores" y la plata queda como deuda ──
 // Categorías personales que se crean solas si todavía no existen.
-const CATS_FIJAS = [['Favores', '🙏', 'ingreso'], ['Favores', '🙏', 'gasto'], ['Regalos', '🎁', 'gasto']];
+const CATS_FIJAS = [['Favores', '🙏', 'ingreso'], ['Favores', '🙏', 'gasto'], ['Regalos', '🎁', 'gasto'], ['Cuidado propio', '🧘', 'gasto'], ['Belleza', '💅', 'gasto']];
 async function asegurarFavores() {
   for (const [nombre, icono, tipo] of CATS_FIJAS) {
     if (est.categorias.some((x) => x.tipo === tipo && x.ambito === 'personal' && normalizarClave(x.nombre) === normalizarClave(nombre))) continue;
