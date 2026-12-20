@@ -1943,13 +1943,26 @@ async function editarMeDeben(id, pre = {}) {
       <p class="ayuda">💡 Si pones una cuota, el día del pago la app le suma esa cuota a lo que te debe. Si te paga dos juntas, se restan las dos.</p>
       <label>Cómo aparece en el SMS del banco <small class="ayuda">(opcional, separado por comas)</small>
         <input name="claves" placeholder="Ej: DANIEL" value="${esc((d?.claves || []).join(', '))}"></label>
+      ${d ? `<details class="original-det" open><summary>Cómo va la cuenta</summary>
+        <ul class="cambios">
+          <li><span>Te debía el ${diaCorto(diaDe(d.saldo_desde))}</span><b>${pesos(d.saldo || 0)}</b></li>
+          ${e.cobros ? `<li><span>+ ${e.cobros} ${e.cobros === 1 ? 'cuota' : 'cuotas'} de ${pesos(d.cuota)}</span><b>${pesos(e.cobros * d.cuota)}</b></li>` : ''}
+          ${e.pagado ? `<li><span>− Lo que te pagó desde entonces</span><b class="monto-ingreso">−${pesos(e.pagado)}</b></li>` : ''}
+          <li><span><b>Te debe hoy</b></span><b>${pesos(e.debe)}</b></li>
+        </ul></details>` : ''}
       ${pagos.length ? `<details class="original-det" open><summary>Pagos que te ha hecho (${pagos.length})</summary>
-        <ul class="cambios">${pagos.slice(0, 12).map((m) => `<li><span>${diaCorto(diaDe(fechaMov(m)))}</span><b class="monto-ingreso">+${pesos(m.monto)}</b></li>`).join('')}</ul></details>` : ''}`,
+        <ul class="cambios">${pagos.slice(0, 12).map((m) => {
+          const contado = Date.parse(fechaMov(m)) >= new Date(d.saldo_desde).setSeconds(0, 0);
+          return `<li><span>${diaCorto(diaDe(fechaMov(m)))} ${contado ? '<small>✓ descontado</small>' : `<small class="tarde">no se descontó</small> <button type="button" class="enlace" data-descontar="${m.id}">Descontar</button>`}</span><b class="monto-ingreso">+${pesos(m.monto)}</b></li>`;
+        }).join('')}</ul></details>` : ''}`,
     aceptar: d ? 'Guardar' : 'Agregar',
     peligro: d ? 'Eliminar' : null,
   });
   formatearPesos(dialogo.ultimo);
+  let descontar = null;
+  dialogo.ultimo.querySelectorAll('[data-descontar]').forEach((b) => b.addEventListener('click', () => { descontar = b.dataset.descontar; b.closest('dialog').close(); }));
   const r = await promesa;
+  if (descontar) return descontarPago(d, descontar);
   if (!r) return null;
   if (r.__peligro) {
     if (!confirm(`¿Eliminar a "${d.nombre}"? Sus pagos se quedan en tus movimientos.`)) return null;
@@ -1978,6 +1991,21 @@ async function editarMeDeben(id, pre = {}) {
   else { x = await est.datos.crearDeuda({ ...datos, orden: 200 }); est.deudas.push(x); }
   if (!pre.despuesDe) { aviso(d ? 'Guardado' : `${x.nombre} agregado a "Te deben"`); pintar(); }
   return x;
+}
+
+// Un pago que quedó antes de "saldo_desde" no se restaba: se mueve el punto de partida a ese pago
+// sin cambiar el efecto de los demás pagos, y así lo que debe baja exactamente ese valor.
+async function descontarPago(d, movId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  const t = new Date(fechaMov(m)); t.setSeconds(0, 0);
+  const base = new Date(d.saldo_desde); base.setSeconds(0, 0);
+  const nuevos = pagosRecibidos(d, movReales()).filter((p) => { const f = Date.parse(fechaMov(p)); return f >= t.getTime() && f < base.getTime(); })
+    .reduce((s, p) => s + Number(p.monto), 0);
+  Object.assign(d, await est.datos.actualizarDeuda(d.id, { saldo: Number(d.saldo || 0) + nuevos - Number(m.monto), saldo_desde: t.toISOString() }));
+  const e = debeHoy(d);
+  aviso(e.debe <= 0 ? `🎉 ${d.nombre} quedó al día contigo` : `Listo · ${d.nombre} te debe ${pesos(e.debe)}`);
+  pintar(true);
+  return d;
 }
 
 // Bandeja: "Me pagó alguien que me debe" → ¿quién?
