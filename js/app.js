@@ -6,7 +6,7 @@ import { leerMensaje, normalizarClave, sugerir } from './lector.js';
 import { mesAnterior, compararMeses, detectarSuscripciones, sugerirPresupuestos } from './analisis.js';
 import { leerCaptura, juntarCapturas } from './captura.js';
 import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
-import { ALCANCE_CALENDARIO, buscarCitas } from './calendario.js';
+import { ALCANCE_CALENDARIO, listarEventos, coincideCita } from './calendario.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 import { ahorradoEn, porMesAhorro, esRecurrente, fechaCargo, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
 
@@ -2474,21 +2474,55 @@ async function editarDeuda(id) {
 // Lee las citas de Google Calendar y cuenta las que ya pasaron.
 async function revisarCalendario(id) {
   const d = deuda(id);
-  const cal = citasDe(d);
+  let cal = citasDe(d);
   // Primero el permiso (justo después del toque, para que el celular no bloquee la ventana de Google).
   const token = await pedirPermiso(GOOGLE_CLIENT_ID, ALCANCE_CALENDARIO);
   cargando('Revisando tu calendario…');
-  let citas;
+  const desde = new Date(d.saldo_desde); desde.setHours(0, 0, 0, 0);
+  const hasta = new Date(Date.now() + 90 * 864e5);
+  let eventos;
   try {
-    const desde = new Date(d.saldo_desde); desde.setHours(0, 0, 0, 0);
-    citas = await buscarCitas(token, cal.palabra, desde.toISOString(), new Date(Date.now() + 90 * 864e5).toISOString());
+    // Un mes antes también, para poder mostrarte tus citas si no encuentra ninguna.
+    eventos = await listarEventos(token, new Date(desde.getTime() - 30 * 864e5).toISOString(), hasta.toISOString());
   } finally { cargando(null); }
+  const enRango = eventos.filter((e) => Date.parse(e.inicio) >= desde.getTime());
+  let citas = enRango.filter((e) => coincideCita(e.titulo, cal.palabra, e.correos));
+  if (!citas.length) {
+    // No encontró nada con lo que escribiste: te muestra tus citas para que escojas la correcta.
+    const elegida = await elegirCitaCalendario(cal.palabra, eventos);
+    if (!elegida) return pintar(true);
+    const palabra = [cal.palabra, elegida].filter(Boolean).join(', ');
+    cal = { ...cal, palabra };
+    citas = enRango.filter((e) => coincideCita(e.titulo, palabra, e.correos));
+  }
   await guardarCalendarios({ ...calendarios(), [d.id]: { ...cal, citas: citas.map(({ id: cid, inicio }) => ({ id: cid, inicio })), revisado: new Date().toISOString() } });
   const e = estadoSuma(d);
-  aviso(e.cobros
-    ? `📅 ${e.cobros} ${e.cobros === 1 ? 'cita' : 'citas'} desde que la agregaste · le debes ${pesos(Math.max(0, e.debe))}`
-    : `📅 No hay citas ${cal.palabra.includes('@') ? 'de' : 'con'} «${cal.palabra}» que ya hayan pasado. Le debes ${pesos(Math.max(0, e.debe))}`);
+  const prox = citas.find((c) => Date.parse(c.inicio) > Date.now());
+  aviso(`📅 ${e.cobros ? `${e.cobros} ${e.cobros === 1 ? 'cita' : 'citas'} desde que la agregaste` : 'Ninguna cita ha pasado todavía'} · le debes ${pesos(Math.max(0, e.debe))}${prox ? ` · próxima ${fmtCorta.format(new Date(prox.inicio))}` : ''}`);
   pintar(true);
+}
+
+// Lista de citas del calendario para escoger cuál es la de esta deuda. Devuelve el título elegido.
+async function elegirCitaCalendario(palabra, eventos) {
+  const titulos = [];
+  // La más cercana a hoy primero; cada título una sola vez.
+  const cerca = [...eventos].sort((x, y) => Math.abs(Date.parse(x.inicio) - Date.now()) - Math.abs(Date.parse(y.inicio) - Date.now()));
+  for (const e of cerca) if (!titulos.some((t) => t.titulo === e.titulo)) titulos.push(e);
+  if (!titulos.length) {
+    await dialogo({ titulo: '📅 No encontré citas', cuerpo: `<p class="ayuda">Tu Google Calendar no tiene citas en estas fechas. Revisa que estés usando la misma cuenta de Google donde te llegan las citas.</p>`, aceptar: 'Entendido' });
+    return null;
+  }
+  const r = await dialogo({
+    titulo: '📅 ¿Cuál es la cita?',
+    cuerpo: `
+      <p class="ayuda">No encontré citas con «${esc(palabra)}». Estas son las de tu calendario: toca la de tu sesión y desde ahora la reconozco sola.</p>
+      <div class="opciones-deuda">${titulos.slice(0, 25).map((e) => `
+        <label class="opcion"><input type="radio" name="cita" value="${esc(e.titulo)}" required>
+          <span><b>${esc(e.titulo)}</b> <small>${fmtCorta.format(new Date(e.inicio))}${e.correos[0] ? ` · ${esc(e.correos[0])}` : ''}</small></span></label>`).join('')}
+      </div>`,
+    aceptar: 'Es esta',
+  });
+  return r?.cita || null;
 }
 
 async function editarCompra(id, deudaId) {

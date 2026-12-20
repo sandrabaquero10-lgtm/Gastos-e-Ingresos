@@ -16,29 +16,40 @@ export const coincideCita = (titulo, palabra, correos = []) => String(palabra ||
   const p = normalizarClave(t);
   return !!p && ` ${normalizarClave(titulo)} `.includes(` ${p}`);
 });
-const correosDe = (e) => [e.organizer?.email, e.creator?.email, ...(e.attendees || []).filter((a) => !a.self).map((a) => a.email)];
+// Correos que aparecen en la cita: quien la organiza o la creó, los invitados, y los que estén escritos en la descripción.
+const correosDe = (e) => [
+  e.organizer?.email, e.creator?.email, ...(e.attendees || []).filter((a) => !a.self).map((a) => a.email),
+  ...(`${e.description || ''} ${e.location || ''} ${e.summary || ''}`.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []),
+];
 
-// Citas entre dos fechas (ISO) que coincidan (por palabra o por correo). No cuenta las canceladas ni las que rechazaste.
-// Devuelve [{ id, inicio, titulo }] ordenadas.
-export async function buscarCitas(token, palabra, desde, hasta, f = fetch) {
-  const citas = [];
+// Todas las citas de tu calendario entre dos fechas (ISO), sin las canceladas ni las que rechazaste.
+// Devuelve [{ id, inicio, titulo, correos }] ordenadas.
+export async function listarEventos(token, desde, hasta, f = fetch) {
+  const lista = [];
   let pagina = '';
   for (let i = 0; i < 10; i++) {
-    const q = new URLSearchParams({ timeMin: desde, timeMax: hasta, singleEvents: 'true', orderBy: 'startTime', maxResults: '250' }); // se filtra aquí (con o sin tildes)
+    const q = new URLSearchParams({ timeMin: desde, timeMax: hasta, singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
     if (pagina) q.set('pageToken', pagina);
     const r = await f(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${q}`, { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 403) throw new Error('Google Calendar no está activado en tu proyecto de Google Cloud (o no diste el permiso).');
+    if (r.status === 401) throw new Error('Google pidió volver a dar el permiso. Toca otra vez "Revisar calendario".');
     if (!r.ok) throw new Error(`Google Calendar respondió ${r.status}`);
     const datos = await r.json();
     for (const e of datos.items || []) {
       if (e.status === 'cancelled') continue;
       if ((e.attendees || []).some((a) => a.self && a.responseStatus === 'declined')) continue;
-      if (!coincideCita(e.summary || '', palabra, correosDe(e))) continue;
       const inicio = e.start?.dateTime || (e.start?.date ? e.start.date + 'T12:00:00-05:00' : null);
-      if (inicio) citas.push({ id: e.id, inicio, titulo: e.summary || '' });
+      if (inicio) lista.push({ id: e.id, inicio, titulo: e.summary || '(sin título)', correos: correosDe(e).filter(Boolean) });
     }
     pagina = datos.nextPageToken;
     if (!pagina) break;
   }
-  return citas.sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio));
+  return lista.sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio));
+}
+
+// Solo las citas que coinciden (por palabra del título o por correo).
+export async function buscarCitas(token, palabra, desde, hasta, f = fetch) {
+  return (await listarEventos(token, desde, hasta, f))
+    .filter((e) => coincideCita(e.titulo, palabra, e.correos))
+    .map(({ id, inicio, titulo }) => ({ id, inicio, titulo }));
 }
