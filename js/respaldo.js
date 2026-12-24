@@ -66,6 +66,25 @@ function cargarGoogle() {
 }
 export const prepararGoogle = (clientId) => (clientId ? cargarGoogle().catch(() => {}) : Promise.resolve());
 
+// El permiso de Google dura ~1 hora: se guarda en este celular para no pedirlo a cada rato.
+const CLAVE_TOKEN = 'mis-cuentas-google';
+function guardarToken(alcance, token, segundos) {
+  try {
+    const t = JSON.parse(localStorage.getItem(CLAVE_TOKEN) || '{}');
+    t[alcance] = { token, vence: Date.now() + (segundos - 120) * 1000 };
+    localStorage.setItem(CLAVE_TOKEN, JSON.stringify(t));
+  } catch { /* sin espacio: no pasa nada */ }
+}
+export function tokenGuardado(alcance = ALCANCE) {
+  try {
+    const t = JSON.parse(localStorage.getItem(CLAVE_TOKEN) || '{}')[alcance];
+    return t && t.vence > Date.now() ? t.token : null;
+  } catch { return null; }
+}
+export function olvidarToken(alcance = ALCANCE) {
+  try { const t = JSON.parse(localStorage.getItem(CLAVE_TOKEN) || '{}'); delete t[alcance]; localStorage.setItem(CLAVE_TOKEN, JSON.stringify(t)); } catch { /* nada */ }
+}
+
 // Pide permiso a Google (la primera vez sale la ventanita de tu cuenta de Google).
 export async function pedirPermiso(clientId, alcance = ALCANCE) {
   await cargarGoogle();
@@ -73,7 +92,11 @@ export async function pedirPermiso(clientId, alcance = ALCANCE) {
     const cliente = window.google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: alcance,
-      callback: (r) => (r.error ? falla(new Error('Google no dio permiso: ' + r.error)) : ok(r.access_token)),
+      callback: (r) => {
+        if (r.error) return falla(new Error('Google no dio permiso: ' + r.error));
+        guardarToken(alcance, r.access_token, Number(r.expires_in) || 3600);
+        ok(r.access_token);
+      },
       error_callback: (e) => falla(new Error(e?.type === 'popup_closed' ? 'Cerraste la ventana de Google.' : 'No se pudo conectar con Google.')),
     });
     cliente.requestAccessToken({ prompt: '' });

@@ -5,7 +5,8 @@ import { crearDatos } from './datos.js';
 import { leerMensaje, normalizarClave, sugerir } from './lector.js';
 import { mesAnterior, compararMeses, detectarSuscripciones, sugerirPresupuestos } from './analisis.js';
 import { leerCaptura, juntarCapturas } from './captura.js';
-import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO } from './respaldo.js';
+import { armarLibro, pedirPermiso, prepararGoogle, subirADrive, NOMBRE_ARCHIVO, tokenGuardado, olvidarToken } from './respaldo.js';
+import { armarHoja, subirHoja, NOMBRE_HOJA } from './hoja.js';
 import { ALCANCE_CALENDARIO, listarEventos, coincideCita } from './calendario.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 import { ahorradoEn, porMesAhorro, esRecurrente, fechaCargo, teDebe, pagosRecibidos, faltaDe, abonosDe, compraTerminada, sugerirDeuda, siguientePago, planDeudas, sumarMes, estadoServicio, serviciosNuevos } from './deudas.js';
@@ -366,6 +367,7 @@ function pintar(mantenerPosicion = false) {
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Agregar</span>
     </button>`;
   window.scrollTo({ top: mantenerPosicion ? y : 0 });
+  programarHoja();
 }
 
 raiz.addEventListener('click', async (e) => {
@@ -413,6 +415,8 @@ raiz.addEventListener('click', async (e) => {
     'meter-ahorro': () => moverAhorro(Number(id)),
     'sacar-ahorro': () => moverAhorro(Number(id), true),
     'respaldo-drive': () => respaldarEnDrive(),
+    'conectar-hoja': () => conectarHoja(),
+    'actualizar-hoja': async () => { cargando('Actualizando tu hoja…'); try { await sincronizarHoja({ token: tokenGuardado() || await pedirPermiso(GOOGLE_CLIENT_ID), forzar: true }); } finally { cargando(null); } aviso('📊 Hoja actualizada'); pintar(true); },
     'respaldo-descargar': () => descargarRespaldo(),
     'nueva-cat': () => nuevaCategoria(),
     'editar-cat': () => editarCategoria(Number(id)),
@@ -500,7 +504,7 @@ function vistaBandeja() {
       ${avisoPagos()}
       ${avisoAhorros()}
       ${avisoPresupuesto()}
-      ${avisoRespaldo()}
+      ${avisoRespaldo()}${avisoHoja()}
       <div class="vacio">
         <div class="vacio-ico">✓</div>
         <h2>Todo al día</h2>
@@ -521,7 +525,7 @@ function vistaBandeja() {
     ${avisoPagos()}
     ${avisoAhorros()}
     ${avisoPresupuesto()}
-    ${avisoRespaldo()}
+    ${avisoRespaldo()}${avisoHoja()}
     ${viejos ? `<div class="alerta">⏰ Tienes <b>${viejos}</b> ${viejos === 1 ? 'movimiento' : 'movimientos'} sin clasificar hace más de ${DIAS_RECORDATORIO} días.</div>` : ''}
     <div class="lista-tarjetas">${lista.map(tarjeta).join('')}</div>
     <button class="enlace enlace-pegar" data-accion="pegar-sms">📋 ¿No llegó un SMS? Pégalo aquí</button>`;
@@ -1875,6 +1879,114 @@ async function meprestaron(movId) {
   pintar();
 }
 
+// ── HOJA DE GOOGLE "PENDIENTES" (para que Claude u otra herramienta te avise) ──
+const hojaPref = () => est.preferencias.hoja || null; // { id, activa, fecha }
+const fmtHoja = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: TZ });
+const fechaHoja = (iso) => (iso ? fmtHoja.format(new Date(iso)).replace(',', '') : '');
+function datosHoja() {
+  const tipoTxt = (m) => (m.tipo === 'ingreso' ? 'Ingreso' : m.tipo === 'gasto' ? 'Gasto' : '');
+  const sin = pendientes();
+  const pagos = est.deudasListas ? proximosPagos() : [];
+  const teDeben = catCobros() ? meDeben().map((d) => ({ d, e: debeHoy(d) })) : [];
+  const sms = est.movimientos.filter((m) => m.origen === 'sms' && m.creado_en).map((m) => m.creado_en).sort();
+  const hace60 = Date.now() - 60 * 864e5;
+  return {
+    resumen: {
+      actualizado: fechaHoja(new Date().toISOString()),
+      sinClasificar: sin.length,
+      ingresosSin: sin.filter((m) => m.tipo === 'ingreso').length,
+      gastosSin: sin.filter((m) => m.tipo === 'gasto').length,
+      vencidos: pagos.filter((p) => diasHasta(p.fecha) < 0).length,
+      proximos7: pagos.filter((p) => diasHasta(p.fecha) >= 0 && diasHasta(p.fecha) <= 7).length,
+      personasDeben: teDeben.filter((x) => x.e.debe > 0).length,
+      totalTeDeben: teDeben.reduce((s, x) => s + Math.max(0, x.e.debe), 0),
+      saldo: saldoActual(),
+      ultimoSms: fechaHoja(sms[sms.length - 1]),
+    },
+    sinClasificar: sin.map((m) => ({ Fecha: fechaHoja(fechaMov(m)), Tipo: tipoTxt(m), Monto: Number(m.monto) || 0, Descripción: m.contraparte || '', 'Llegó a la app': fechaHoja(m.creado_en) })),
+    pagos: pagos.map((p) => {
+      const n = diasHasta(p.fecha);
+      return { Fecha: p.fecha, Qué: p.d.nombre, Monto: p.monto ? Math.round(p.monto) : '', Tipo: p.servicio ? 'Servicio' : seSuma(p.d) ? 'Sesión/cita' : 'Deuda',
+        Estado: n < 0 ? `Vencido hace ${-n} ${-n === 1 ? 'día' : 'días'}` : n === 0 ? 'Hoy' : n === 1 ? 'Mañana' : `En ${n} días` };
+    }),
+    teDeben: teDeben.map(({ d, e }) => ({ Nombre: d.nombre, 'Te debe hoy': Math.max(0, e.debe), Cuota: Number(d.cuota) || '', 'Próximo cobro': e.proximo || '', Estado: e.debe > 0 ? 'Pendiente' : 'Al día' })),
+    deudas: est.deudasListas ? deudasActivas().map((d) => ({ Nombre: d.nombre, 'Te falta': Math.max(0, Math.round(falta(d))), Cuota: Number(d.cuota) || '', 'Próximo pago': (seSuma(d) ? proximaDe(d) : d.proximo_pago) || '' })) : [],
+    movimientos: movReales().filter((m) => m.tipo && m.monto && Date.parse(fechaMov(m)) >= hace60).map((m) => ({
+      Fecha: fechaHoja(fechaMov(m)), Tipo: tipoTxt(m), Monto: Number(m.monto), Descripción: m.contraparte || '',
+      Categoría: esInterno(m) ? 'Entre mis cuentas' : categoria(m.categoria_id)?.nombre || '', 'Personal/Trabajo': esInterno(m) ? '' : m.ambito === 'trabajo' ? 'Trabajo' : m.ambito === 'personal' ? 'Personal' : '',
+      Estado: m.estado === 'clasificado' ? 'Clasificado' : 'Sin clasificar',
+    })),
+  };
+}
+let hojaFirma = '', hojaHora = 0, hojaReloj = null, hojaOcupada = false, hojaPidio = false;
+// Sube la hoja si cambió algo (o si pasó media hora, para que la hora de "Actualizado" no quede vieja).
+async function sincronizarHoja({ token = null, forzar = false } = {}) {
+  const tk = token || tokenGuardado();
+  if (!tk || hojaOcupada) return false;
+  const d = datosHoja();
+  const firma = JSON.stringify({ ...d, resumen: { ...d.resumen, actualizado: '' } });
+  if (!forzar && firma === hojaFirma && Date.now() - hojaHora < 30 * 60e3) return true;
+  hojaOcupada = true;
+  try {
+    const XLSX = await import('../vendor/xlsx.mjs');
+    const blob = new Blob([XLSX.write(armarHoja(XLSX, d), { type: 'array', bookType: 'xlsx' })]);
+    const id = await subirHoja(blob, tk, hojaPref()?.id);
+    hojaFirma = firma; hojaHora = Date.now();
+    const p = hojaPref();
+    if (!p?.activa || p.id !== id || !p.fecha || Date.now() - Date.parse(p.fecha) > 6 * 3600e3) {
+      const nueva = { id, activa: true, fecha: new Date().toISOString() };
+      await est.datos.guardarPreferencia('hoja', nueva);
+      est.preferencias.hoja = nueva;
+    }
+    return true;
+  } catch (e) {
+    if (e.message === 'permiso-vencido') olvidarToken();
+    else console.error(e);
+    if (forzar) throw e;
+    return false;
+  } finally { hojaOcupada = false; }
+}
+// Después de cada cambio en pantalla, espera unos segundos y actualiza la hoja (solo si ya hay permiso).
+function programarHoja() {
+  if (!hojaPref()?.activa || !tokenGuardado()) return;
+  clearTimeout(hojaReloj);
+  hojaReloj = setTimeout(() => sincronizarHoja(), 5000);
+}
+// El permiso de Google dura una hora. Si venció, se renueva solo con tu primer toque en la app
+// (Google solo deja abrir su ventanita justo después de un toque). Una vez por sesión, como mucho.
+const ACCIONES_GOOGLE = ['respaldo-drive', 'revisar-calendario', 'conectar-hoja', 'actualizar-hoja'];
+document.addEventListener('click', (e) => {
+  if (hojaPidio || !GOOGLE_CLIENT_ID || !hojaPref()?.activa || tokenGuardado() || document.querySelector('dialog[open]')) return;
+  if (ACCIONES_GOOGLE.includes(e.target.closest('[data-accion]')?.dataset.accion)) return;
+  hojaPidio = true;
+  pedirPermiso(GOOGLE_CLIENT_ID).then((token) => sincronizarHoja({ token })).catch(() => {});
+}, true);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && hojaPref()?.activa) sincronizarHoja(); });
+
+async function conectarHoja() {
+  const token = await pedirPermiso(GOOGLE_CLIENT_ID);
+  cargando('Creando tu hoja en Google Drive…');
+  try { await sincronizarHoja({ token, forzar: true }); } finally { cargando(null); }
+  aviso(`📊 Listo · tu hoja "${NOMBRE_HOJA}" ya está en tu Google Drive`);
+  pintar(true);
+}
+function panelHoja() {
+  if (!GOOGLE_CLIENT_ID) return '';
+  const p = hojaPref();
+  return `
+    <section class="panel">
+      <h3>📊 Hoja para que Claude te avise</h3>
+      <p class="ayuda">${p?.activa
+        ? `La app copia sola tus pendientes a la hoja <b>"${NOMBRE_HOJA}"</b> en tu Google Drive cada vez que la abres o cambias algo.${p.fecha ? ` Última copia: <b>${fmtCorta.format(new Date(p.fecha))}</b>` : ''}`
+        : `Copia sola lo que falta clasificar, los pagos y cobros pendientes a una hoja de Google Sheets en tu Drive (<b>"${NOMBRE_HOJA}"</b>), para que Claude pueda leerla y avisarte. Solo tienes que dar el permiso una vez.`}</p>
+      <button class="btn ${p?.activa ? 'btn-suave' : 'btn-primario'}" data-accion="${p?.activa ? 'actualizar-hoja' : 'conectar-hoja'}">${p?.activa ? 'Actualizar ahora' : 'Conectar con Google'}</button>
+    </section>`;
+}
+function avisoHoja() {
+  if (!GOOGLE_CLIENT_ID || hojaPref()?.activa || est.datos.modo === 'demo' && !location.search.includes('hoja')) return '';
+  return `<button class="alerta alerta-respaldo" data-accion="conectar-hoja">📊 Conecta tu hoja de Google para que Claude te avise de tus pendientes. <b>Conectar ›</b></button>`;
+}
+
 // ── TE DEBEN ──
 const catCobros = () => est.categorias.find((c) => c.especial === 'cobros');
 const meDeben = () => est.deudas.filter((d) => d.tipo === 'me_deben');
@@ -2828,6 +2940,7 @@ function vistaAjustes() {
       <h3>Lo que la app ha aprendido</h3>
       <p class="ayuda">${est.reglas.length} comercios y personas recordados. Cada vez que clasificas uno, la próxima vez te lo sugiere.</p>
     </section>
+    ${panelHoja()}
     ${panelRespaldo()}
     <section class="panel">
       <h3>Seguridad</h3>
