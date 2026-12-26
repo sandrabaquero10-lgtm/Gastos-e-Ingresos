@@ -1321,7 +1321,14 @@ async function editarPresupuestos() {
 const catDeudas = () => est.categorias.find((c) => c.especial === 'deudas');
 const comprasDe = (d) => est.compras.filter((c) => c.deuda_id === d.id);
 const calendarios = () => est.preferencias.calendario || {};
-const citasDe = (d) => calendarios()[d.id] || null; // deuda que suma por cada cita de Google Calendar
+// Deuda que suma por cada cita de Google Calendar. Una sola cita por día: si la misma sesión
+// aparece dos veces en el calendario (ej: la invitación y la que Gmail crea del correo), cuenta una vez.
+const citasDe = (d) => {
+  const cal = calendarios()[d.id];
+  if (!cal) return null;
+  const dias = new Set();
+  return { ...cal, citas: (cal.citas || []).filter((c) => !dias.has(c.inicio.slice(0, 10)) && dias.add(c.inicio.slice(0, 10))) };
+};
 const seSuma = (d) => esRecurrente(d) || !!citasDe(d);
 const estadoSuma = (d) => teDebe(d, movReales(), diaDe(new Date()), citasDe(d) ? citasDe(d).citas.map((c) => c.inicio) : null);
 const falta = (d) => (citasDe(d) ? Math.max(0, estadoSuma(d).debe) : faltaDe(d, movReales(), diaDe(new Date())));
