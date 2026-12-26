@@ -433,6 +433,7 @@ raiz.addEventListener('click', async (e) => {
     'elegir-meta': () => elegirMeta(id),
     ahorrar: () => ahorrar(id, Number(b.dataset.meta)),
     'revisar-calendario': () => revisarCalendario(Number(id)),
+    'corregir-abonos': () => corregirAbonos(Number(id)),
     'editar-me-deben': () => editarMeDeben(Number(id)),
     'nueva-deuda': () => editarDeuda(null),
     'nuevo-servicio': () => editarServicio(null),
@@ -2293,17 +2294,112 @@ function cobrosDe(d) {
 }
 
 // Deuda que se suma sola (ej: psicóloga): se ve como las de Addi, con cada sesión como una "compra".
-function tarjetaRecurrente(d) {
-  const e = estadoSuma(d);
+// ── ¿QUÉ SESIÓN PAGASTE? (deudas que se suman solas: psicóloga, cada semana, cada mes) ──
+// Se guarda en preferencias "abonos_items": { [idMovimiento]: ['antes' | 'AAAA-MM-DD', ...] }.
+const asignaciones = () => est.preferencias.abonos_items || {};
+function itemsDe(d, conProxima = false) {
   const cal = citasDe(d);
   const cuota = Number(d.cuota) || 0;
   const nombreCobro = cal ? 'Sesión' : d.frecuencia === 'semana' ? 'Semana del' : 'Mes de';
   const items = [
-    ...(Number(d.saldo) > 0 ? [{ nombre: 'Lo que debías antes', valor: Number(d.saldo) }] : []),
-    ...cobrosDe(d).map((f) => ({ nombre: `${nombreCobro} ${diaCorto(f)}`, valor: cuota })),
+    ...(Number(d.saldo) > 0 ? [{ clave: 'antes', nombre: 'Lo que debías antes', valor: Number(d.saldo) }] : []),
+    ...cobrosDe(d).map((f) => ({ clave: f, nombre: `${nombreCobro} ${diaCorto(f)}`, valor: cuota })),
   ];
-  let resta = e.pagado;
-  for (const it of items) { it.pagado = Math.min(it.valor, Math.max(0, resta)); resta -= it.pagado; }
+  const prox = conProxima ? proximaDe(d) : null;
+  if (prox && !items.some((x) => x.clave === prox)) items.push({ clave: prox, nombre: `${cal ? 'Próxima sesión' : 'Próxima'} ${diaCorto(prox)}`, valor: cuota, futura: true });
+  return items;
+}
+const abonosVigentes = (d) => {
+  const desde = new Date(d.saldo_desde); desde.setSeconds(0, 0);
+  return abonosDe(d, movReales()).filter((m) => Date.parse(fechaMov(m)) >= desde.getTime());
+};
+// Reparte los abonos: primero los que dicen qué sesión pagaron; lo que sobra, en orden (lo más viejo primero).
+function repartirAbonos(d, items, sinMov = null) {
+  const asig = asignaciones();
+  for (const it of items) it.pagado = 0;
+  let libre = 0;
+  for (const m of abonosVigentes(d)) {
+    if (m.id === sinMov) continue;
+    let resta = Number(m.monto);
+    for (const k of asig[m.id] || []) {
+      const it = items.find((x) => x.clave === k);
+      if (!it) continue;
+      const p = Math.min(it.valor - it.pagado, resta);
+      it.pagado += p; resta -= p;
+    }
+    libre += resta;
+  }
+  for (const it of items) { if (it.futura) continue; const p = Math.min(it.valor - it.pagado, Math.max(0, libre)); it.pagado += p; libre -= p; }
+  return items;
+}
+// Pregunta qué sesiones pagó un abono. Devuelve true si guardó, null si canceló.
+async function elegirSesiones(m, d) {
+  const items = repartirAbonos(d, itemsDe(d, true), m.id);
+  const pendientes = items.filter((x) => x.pagado < x.valor);
+  if (!pendientes.length) return true;
+  const ya = asignaciones()[m.id];
+  let cubre = Number(m.monto);
+  const marcado = (x) => {
+    if (ya) return ya.includes(x.clave);
+    if (cubre <= 0 || x.futura) return false;
+    cubre -= x.valor - x.pagado; return true;
+  };
+  const promesa = dialogo({
+    titulo: `¿Qué le pagaste a ${esc(d.nombre)}?`,
+    cuerpo: `<p class="ayuda">Este abono es de <b>${pesos(m.monto)}</b>. Marca lo que pagaste con él:</p>
+      <div class="opciones-deuda">${pendientes.map((x) => `
+        <label class="opcion"><input type="checkbox" name="i_${x.clave}" ${marcado(x) ? 'checked' : ''}>
+          <span><b>${esc(x.nombre)}</b> <small>${x.pagado ? `faltan ${pesos(x.valor - x.pagado)}` : pesos(x.valor)}${x.futura ? ' · todavía no ha sido' : ''}</small></span></label>`).join('')}</div>
+      <p class="resto" id="suma-sesiones"></p>`,
+    aceptar: 'Guardar',
+  });
+  const dl = dialogo.ultimo;
+  const pintarSuma = () => {
+    const suma = pendientes.filter((x) => dl.querySelector(`[name="i_${x.clave}"]`).checked).reduce((s, x) => s + x.valor - x.pagado, 0);
+    const p = dl.querySelector('#suma-sesiones');
+    p.textContent = suma === Number(m.monto) ? '✓ Cuadra con el abono' : suma > Number(m.monto) ? `Lo marcado suma ${pesos(suma)}: queda una parte por pagar` : `Lo marcado suma ${pesos(suma)}: lo que sobra se usa en lo más viejo`;
+    p.className = 'resto ' + (suma === Number(m.monto) ? 'monto-ingreso' : 'ayuda');
+  };
+  dl.addEventListener('change', pintarSuma); pintarSuma();
+  const r = await promesa;
+  if (!r) return null;
+  const elegidas = pendientes.filter((x) => r['i_' + x.clave] === 'on').map((x) => x.clave);
+  const nuevas = { ...asignaciones() };
+  if (elegidas.length) nuevas[m.id] = elegidas; else delete nuevas[m.id];
+  // Se limpian los abonos que ya no existen.
+  const ids = new Set(est.movimientos.map((x) => x.id));
+  for (const k of Object.keys(nuevas)) if (!ids.has(k)) delete nuevas[k];
+  await est.datos.guardarPreferencia('abonos_items', nuevas);
+  est.preferencias.abonos_items = nuevas;
+  return true;
+}
+// Desde la tarjeta: escoger qué pagó cada abono que ya hiciste.
+async function corregirAbonos(id) {
+  const d = deuda(id);
+  const abonos = abonosVigentes(d).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)));
+  if (!abonos.length) return aviso('Todavía no tienes abonos a esta deuda');
+  let movId = abonos[0].id;
+  if (abonos.length > 1) {
+    const r = await dialogo({
+      titulo: `Abonos a ${esc(d.nombre)}`,
+      cuerpo: `<p class="ayuda">¿Cuál abono quieres revisar?</p><div class="opciones-deuda">${abonos.map((m, i) => `
+        <label class="opcion"><input type="radio" name="abono" value="${m.id}" ${i ? '' : 'checked'}>
+          <span><b>${pesos(m.monto)}</b> <small>${fmtCorta.format(new Date(fechaMov(m)))}${asignaciones()[m.id] ? ' · ✓ ya dice qué pagó' : ''}</small></span></label>`).join('')}</div>`,
+      aceptar: 'Continuar',
+    });
+    if (!r) return;
+    movId = r.abono;
+  }
+  const m = est.movimientos.find((x) => x.id === movId);
+  // Se muestran todas las sesiones (no solo las que faltan) para poder cambiar lo que ya dijiste.
+  if (await elegirSesiones(m, d)) { aviso('Listo · guardé qué pagaste'); pintar(true); }
+}
+
+function tarjetaRecurrente(d) {
+  const e = estadoSuma(d);
+  const cal = citasDe(d);
+  const cuota = Number(d.cuota) || 0;
+  const items = repartirAbonos(d, itemsDe(d));
   const total = items.reduce((t, x) => t + x.valor, 0);
   const pct = total > 0 ? Math.min(100, (e.pagado / total) * 100) : 0;
   const pagadas = items.filter((x) => x.pagado >= x.valor);
@@ -2340,7 +2436,7 @@ function tarjetaRecurrente(d) {
           <button class="btn btn-suave btn-chico" data-accion="revisar-calendario" data-id="${d.id}">🔄 Revisar calendario</button>
           <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca ${cal.palabra.includes('@') ? 'citas de' : ''} «${esc(cal.palabra)}»</small>
         </div>` : ''}
-      <div class="deuda-pie"><span></span>
+      <div class="deuda-pie">${ultimo ? `<button class="enlace" data-accion="corregir-abonos" data-id="${d.id}">✏️ ¿Qué pagué?</button>` : '<span></span>'}
         <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
       </div>
     </article>`;
@@ -2456,6 +2552,7 @@ async function abonar(movId, deudaId) {
 
 // Si la deuda tiene compras a cuotas: ¿a cuáles se les pagó una cuota? (null = canceló)
 async function preguntarCompras(m, d) {
+  if (seSuma(d)) return (await elegirSesiones(m, d)) ? [] : null;
   const vivas = comprasDe(d).filter((c) => !compraTerminada(c));
   if (!vivas.length) return [];
   {
