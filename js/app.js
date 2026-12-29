@@ -2612,7 +2612,7 @@ function tarjetaDeuda(d) {
           ${vivas.map((c) => `
             <button class="compra" data-accion="editar-compra" data-id="${c.id}">
               <span class="compra-nombre">${esc(c.nombre)}${c.valor ? ` <small>${pesos(c.valor)}</small>` : ''}</span>
-              <span class="compra-cuotas">${c.cuotas_pagadas} de ${c.cuotas_total} cuotas</span>
+              <span class="compra-cuotas">${c.cuotas_pagadas} de ${c.cuotas_total} cuotas${abonadoCompra(c) ? ` · abonaste ${pesos(abonadoCompra(c))}` : ''}</span>
               <span class="cuotas">${Array.from({ length: c.cuotas_total }, (_, i) => `<i class="${i < c.cuotas_pagadas ? 'llena' : ''}"></i>`).join('')}</span>
             </button>`).join('')}
           ${listas.map((c) => `
@@ -2620,7 +2620,6 @@ function tarjetaDeuda(d) {
               <span class="compra-nombre">${esc(c.nombre)}</span><span class="compra-cuotas">✓ Pagada</span>
             </button>`).join('')}
         </div>` : ''}
-      ${d.proximo_pago && f > 0 && diasHasta(d.proximo_pago) <= 10 ? `<button class="btn btn-suave btn-chico btn-ya-pague" data-accion="ya-pague" data-id="${d.id}">✓ Ya pagué la del ${diaCorto(d.proximo_pago)}</button>` : ''}
       ${abonosSinContar(d).length ? `<button class="alerta alerta-respaldo" data-accion="revisar-abonos" data-id="${d.id}">⚠️ ${abonosSinContar(d).length === 1 ? 'Hay un abono que no se restó' : `Hay ${abonosSinContar(d).length} abonos que no se restaron`}. <b>Revisar ›</b></button>` : ''}
       <div class="deuda-pie">
         ${d.tipo === 'entidad' ? `<button class="enlace" data-accion="nueva-compra" data-id="${d.id}">+ Agregar compra</button>` : '<span></span>'}
@@ -2697,30 +2696,96 @@ async function abonar(movId, deudaId) {
   await trasAbono(m, d, sumar);
 }
 
-// Si la deuda tiene compras a cuotas: ¿a cuáles se les pagó una cuota? (null = canceló)
+// Si la deuda tiene compras (ej: Addi con 3 tiendas): ¿cuánto le abonaste a cada una?
+// Se puede llenar a mano o leyendo la captura de Addi. Devuelve [{ c, cuotas }] (null = canceló).
+// Lo abonado a cada compra se guarda en preferencias "abonos_compras": { [idMov]: { [idCompra]: monto } }.
+const abonosCompras = () => est.preferencias.abonos_compras || {};
+const abonadoCompra = (c) => Object.values(abonosCompras()).reduce((s, x) => s + (Number(x[c.id]) || 0), 0);
+const cuotaDeCompra = (c, d) => (c.valor && c.cuotas_total ? c.valor / c.cuotas_total : Number(d.cuota) || 0);
+// Busca en el texto de la captura el valor que aparece junto al nombre de cada compra.
+function montosDeCaptura(texto, compras) {
+  const lineas = String(texto || '').split(/\n/).map((l) => l.trim()).filter(Boolean);
+  const valor = (l) => { const x = /\$\s?(\d{1,3}(?:[.,]\d{3})+|\d{4,})/.exec(l || ''); return x ? Number(x[1].replace(/[.,]/g, '')) : null; };
+  const res = {};
+  for (const c of compras) {
+    const k = normalizarClave(c.nombre).split(' ').filter((w) => w.length > 2);
+    if (!k.length) continue;
+    const i = lineas.findIndex((l) => k.every((w) => normalizarClave(l).includes(w))) ;
+    const j = i >= 0 ? i : lineas.findIndex((l) => normalizarClave(l).includes(k[0]));
+    if (j < 0) continue;
+    for (let n = j; n <= Math.min(lineas.length - 1, j + 3); n++) { const v = valor(lineas[n]); if (v) { res[c.id] = v; break; } }
+  }
+  return res;
+}
 async function preguntarCompras(m, d) {
   if (seSuma(d)) return (await elegirSesiones(m, d)) ? [] : null;
   const vivas = comprasDe(d).filter((c) => !compraTerminada(c));
   if (!vivas.length) return [];
-  {
-    const r = await dialogo({
-      titulo: `Abono a ${esc(d.nombre)}`,
-      cuerpo: `<p class="ayuda">¿A qué compras se les pagó una cuota con este abono de <b>${pesos(m.monto)}</b>?</p>
-        <div class="opciones-deuda">${vivas.map((c) => `
-          <label class="opcion"><input type="checkbox" name="c${c.id}" checked>
-            <span><b>${esc(c.nombre)}</b> <small>va en ${c.cuotas_pagadas} de ${c.cuotas_total} → quedaría en ${c.cuotas_pagadas + 1} de ${c.cuotas_total}${c.cuotas_pagadas + 1 >= c.cuotas_total ? ' 🎉' : ''}</small></span></label>`).join('')}</div>`,
-      aceptar: 'Guardar abono',
-    });
-    if (!r) return null;
-    return vivas.filter((c) => r['c' + c.id] === 'on');
-  }
+  const total = Number(m.monto);
+  const antes = abonosCompras()[m.id] || {};
+  const pre = (c) => antes[c.id] ?? (vivas.length === 1 ? total : null);
+  const promesa = dialogo({
+    titulo: `Abono a ${esc(d.nombre)} · ${pesos(total)}`,
+    cuerpo: `<p class="ayuda">¿Cuánto le abonaste a cada compra? Si no sabes, déjalo vacío: igual se resta de lo que debes.</p>
+      <button type="button" class="btn btn-suave btn-ancho" id="leer-captura-abono">📷 Llenar con la captura de ${esc(d.nombre)}</button>
+      <div class="compras-abono">${vivas.map((c) => `
+        <label class="campo-monto">${esc(c.nombre)} <small class="ayuda">va en ${c.cuotas_pagadas} de ${c.cuotas_total} cuotas${cuotaDeCompra(c, d) ? ` · cuota ≈ ${pesos(cuotaDeCompra(c, d))}` : ''}</small>
+          ${campoPesos('a' + c.id, pre(c))}</label>`).join('')}</div>
+      <p class="resto" id="repartido"></p>`,
+    aceptar: 'Guardar abono',
+  });
+  const dl = dialogo.ultimo;
+  formatearPesos(dl);
+  let capturas = [];
+  const pintarRep = () => {
+    const suma = vivas.reduce((s, c) => s + aNumero(dl.querySelector(`[name=a${c.id}]`).value), 0);
+    const p = dl.querySelector('#repartido');
+    p.textContent = !suma ? '' : suma === total ? '✓ Todo repartido' : suma < total ? `Repartido ${pesos(suma)} de ${pesos(total)}` : `Te pasaste por ${pesos(suma - total)}`;
+    p.className = 'resto ' + (suma === total ? 'monto-ingreso' : suma > total ? 'tarde' : 'ayuda');
+  };
+  dl.addEventListener('input', pintarRep); pintarRep();
+  const btnLeer = dl.querySelector('#leer-captura-abono');
+  btnLeer.addEventListener('click', async () => {
+    const archivos = await elegirImagenes();
+    if (!archivos.length) return;
+    // La ventana tapa los avisos, así que el progreso se muestra en el mismo botón.
+    const txt = btnLeer.textContent;
+    btnLeer.disabled = true; btnLeer.textContent = '⏳ Leyendo la captura… (dentro de tu celular)';
+    try {
+      const textos = await leerImagenes(archivos, () => {});
+      const montos = montosDeCaptura(textos.join('\n'), vivas);
+      let n = 0;
+      for (const c of vivas) if (montos[c.id]) { dl.querySelector(`[name=a${c.id}]`).value = montos[c.id].toLocaleString('es-CO'); n++; }
+      capturas = [...capturas, ...archivos];
+      btnLeer.textContent = n ? `✓ Encontré ${n} ${n === 1 ? 'valor' : 'valores'}: revisa que esté bien` : '😕 No encontré los valores: escríbelos a mano';
+    } catch (e) {
+      btnLeer.textContent = 'No se pudo leer la captura: ' + e.message;
+    } finally { btnLeer.disabled = false; setTimeout(() => { btnLeer.textContent = txt; }, 6000); }
+    pintarRep();
+  });
+  const r = await promesa;
+  if (!r) return null;
+  const montos = {};
+  for (const c of vivas) { const v = aNumero(r['a' + c.id]); if (v) montos[c.id] = v; }
+  const nuevas = { ...abonosCompras() };
+  if (Object.keys(montos).length) nuevas[m.id] = montos; else delete nuevas[m.id];
+  await est.datos.guardarPreferencia('abonos_compras', nuevas);
+  est.preferencias.abonos_compras = nuevas;
+  // La captura queda guardada como foto del abono.
+  if (capturas.length && est.facturasListas) await agregarFotos(m, capturas).catch(() => {});
+  // Cuántas cuotas se pagaron de cada compra (lo abonado ÷ la cuota de esa compra; mínimo una si abonaste algo).
+  return vivas.filter((c) => montos[c.id] && !antes[c.id]).map((c) => {
+    const q = cuotaDeCompra(c, d);
+    return { c, cuotas: Math.max(1, q ? Math.round(montos[c.id] / q) : 1) };
+  });
 }
 
 // Lo que pasa después de registrar un abono: cuotas, próxima fecha, aprender el nombre y celebrar.
 async function trasAbono(m, d, sumar = []) {
   const terminadas = [];
-  for (const c of sumar) {
-    Object.assign(c, await est.datos.actualizarCompra(c.id, { cuotas_pagadas: Math.min(c.cuotas_total, c.cuotas_pagadas + 1) }));
+  for (const x of sumar) {
+    const c = x.c || x, n = x.cuotas || 1;
+    Object.assign(c, await est.datos.actualizarCompra(c.id, { cuotas_pagadas: Math.min(c.cuotas_total, c.cuotas_pagadas + n) }));
     if (compraTerminada(c)) terminadas.push(c.nombre);
   }
   const cambios = {};
@@ -2987,7 +3052,7 @@ function cargando(texto) {
   caja.querySelector('p').innerHTML = texto;
 }
 
-async function leerImagenes(archivos) {
+async function leerImagenes(archivos, progreso = cargando) {
   if (!window.Tesseract) await new Promise((ok, falla) => {
     const s = document.createElement('script');
     s.src = 'vendor/tesseract/tesseract.min.js'; s.onload = ok; s.onerror = () => falla(new Error('No se pudo cargar el lector'));
@@ -3000,7 +3065,7 @@ async function leerImagenes(archivos) {
   try {
     const textos = [];
     for (let k = 0; k < archivos.length; k++) {
-      cargando(`Leyendo captura ${k + 1} de ${archivos.length}…<small>Todo pasa dentro de tu celular 🔒</small>`);
+      progreso(`Leyendo captura ${k + 1} de ${archivos.length}…<small>Todo pasa dentro de tu celular 🔒</small>`);
       textos.push((await worker.recognize(archivos[k])).data.text);
     }
     return textos;
