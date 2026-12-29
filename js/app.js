@@ -1881,6 +1881,7 @@ async function historialAbonos(id) {
         return `<li><span><b>${fmtCorta.format(new Date(fechaMov(m)))}</b>
             <small>${esc(m.nota || m.contraparte || '')}${contado ? '' : ' · <span class="tarde">no se restó</span>'}</small>
             ${detalleAbono(d, m)}
+            ${comprasDe(d).some((c) => !compraTerminada(c)) ? `<button type="button" class="enlace" data-repartir="${m.id}">✏️ ${abonosCompras()[m.id] ? 'Cambiar' : 'Repartir en'} las compras</button>` : ''}
             ${n ? `<button type="button" class="enlace" data-ver-fotos="${m.id}">🧾 ${textoFotos(n)}</button>` : ''}</span>
           <b>${pesos(m.monto)}</b></li>`;
       }).join('')}</ul>`,
@@ -1888,9 +1889,17 @@ async function historialAbonos(id) {
   });
   const dl = dialogo.ultimo;
   let ver = null;
+  let repartir = null;
   dl.querySelectorAll('[data-ver-fotos]').forEach((b) => b.addEventListener('click', () => { ver = b.dataset.verFotos; dl.close(); }));
+  dl.querySelectorAll('[data-repartir]').forEach((b) => b.addEventListener('click', () => { repartir = b.dataset.repartir; dl.close(); }));
   await promesa;
-  if (ver) verFactura(ver);
+  if (ver) return verFactura(ver);
+  if (repartir) {
+    // Un abono que ya estaba guardado: se reparte en las compras y la fecha pasa al siguiente pago si hace falta.
+    const m = est.movimientos.find((x) => x.id === repartir);
+    const sumar = await preguntarCompras(m, d);
+    if (sumar) await trasAbono(m, d, sumar);
+  }
 }
 
 // ── "YA LO PAGUÉ": conectar el pago que hiciste (o solo pasar la fecha) ──
