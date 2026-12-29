@@ -1819,7 +1819,7 @@ async function verFactura(id) {
             <button type="button" class="enlace tarde" data-quitar-foto="${i}">Quitar esta foto</button>
           </figcaption>
         </figure>`).join('')}
-      ${m.deuda_id && deuda(m.deuda_id)?.tipo === 'entidad' ? `<button type="button" class="btn btn-primario btn-ancho" data-leer-fotos>🔎 Leer las fotos y actualizar ${esc(deuda(m.deuda_id).nombre)}</button>` : ''}
+      ${m.deuda_id && deuda(m.deuda_id)?.tipo === 'entidad' ? `<button type="button" class="btn btn-primario btn-ancho" data-leer-fotos>🔎 Leer las fotos y repartir en las compras de ${esc(deuda(m.deuda_id).nombre)}</button>` : ''}
       <button type="button" class="btn btn-suave btn-ancho" data-mas-fotos>📷 Agregar más fotos</button>`,
     aceptar: 'Cerrar',
   });
@@ -1934,10 +1934,20 @@ async function leerFotosDeuda(movId) {
     cargando('Preparando el lector…<small>La primera vez tarda un poquito</small>');
     const blobs = await Promise.all(fotosDe(m).map(async (f) => (await fetch(await est.datos.urlFactura(f))).blob()));
     const textos = await leerImagenes(blobs);
+    // Captura de "Abono a compras" (Addi): cuánto fue a cada compra → se reparte el abono.
+    const d = deuda(m.deuda_id);
+    const vivas = comprasDe(d).filter((c) => !compraTerminada(c));
+    const montos = vivas.length ? montosDeCaptura(textos.join('\n'), vivas) : {};
+    if (Object.keys(montos).length) {
+      cargando(null);
+      const sumar = await preguntarCompras(m, d, montos);
+      if (sumar) await trasAbono(m, d, sumar);
+      return;
+    }
     r = juntarCapturas(textos.map((t) => leerCaptura(t)));
   } finally { cargando(null); }
   if (!r.compras.length && !r.cuota && !r.proximo_pago && !r.pago_total) {
-    return aviso('No encontré datos de la deuda en esas fotos. Funciona mejor con la pantalla del detalle de la deuda en la app de Addi o Sistecrédito.', 'error');
+    return aviso('No encontré «Abono a compras» en esas fotos. Agrega la captura de Addi donde sale «Abono a compras» (las confirmaciones del banco no traen ese detalle).', 'error');
   }
   await revisarCaptura(r, m.deuda_id);
 }
@@ -2744,13 +2754,13 @@ function montosDeCaptura(texto, compras) {
   }
   return res;
 }
-async function preguntarCompras(m, d) {
+async function preguntarCompras(m, d, leidos = null) {
   if (seSuma(d)) return (await elegirSesiones(m, d)) ? [] : null;
   const vivas = comprasDe(d).filter((c) => !compraTerminada(c));
   if (!vivas.length) return [];
   const total = Number(m.monto);
   const antes = abonosCompras()[m.id] || {};
-  const pre = (c) => antes[c.id] ?? (vivas.length === 1 ? total : null);
+  const pre = (c) => leidos?.[c.id] ?? antes[c.id] ?? (vivas.length === 1 ? total : null);
   const promesa = dialogo({
     titulo: `Abono a ${esc(d.nombre)} · ${pesos(total)}`,
     cuerpo: `<p class="ayuda">¿Cuánto le abonaste a cada compra? Si no sabes, déjalo vacío: igual se resta de lo que debes.</p>
