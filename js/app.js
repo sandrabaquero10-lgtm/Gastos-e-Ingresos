@@ -435,6 +435,8 @@ raiz.addEventListener('click', async (e) => {
     'revisar-calendario': () => revisarCalendario(Number(id)),
     'corregir-abonos': () => corregirAbonos(Number(id)),
     'revisar-abonos': () => revisarAbonos(Number(id)),
+    'historial-abonos': () => historialAbonos(Number(id)),
+    'ya-pague': () => yaPague(Number(id)),
     'editar-me-deben': () => editarMeDeben(Number(id)),
     'nueva-deuda': () => editarDeuda(null),
     'nuevo-servicio': () => editarServicio(null),
@@ -1817,15 +1819,19 @@ async function verFactura(id) {
             <button type="button" class="enlace tarde" data-quitar-foto="${i}">Quitar esta foto</button>
           </figcaption>
         </figure>`).join('')}
+      ${m.deuda_id && deuda(m.deuda_id)?.tipo === 'entidad' ? `<button type="button" class="btn btn-primario btn-ancho" data-leer-fotos>🔎 Leer las fotos y actualizar ${esc(deuda(m.deuda_id).nombre)}</button>` : ''}
       <button type="button" class="btn btn-suave btn-ancho" data-mas-fotos>📷 Agregar más fotos</button>`,
     aceptar: 'Cerrar',
   });
   const dl = dialogo.ultimo;
   let quitar = null, mas = false;
   dl.querySelectorAll('[data-quitar-foto]').forEach((b) => b.addEventListener('click', () => { quitar = Number(b.dataset.quitarFoto); dl.close(); }));
+  let leer = false;
   dl.querySelector('[data-mas-fotos]').addEventListener('click', () => { mas = true; dl.close(); });
+  dl.querySelector('[data-leer-fotos]')?.addEventListener('click', () => { leer = true; dl.close(); });
   await promesa;
   if (mas) return agregarFactura(id);
+  if (leer) return leerFotosDeuda(id);
   if (quitar != null && confirm('¿Quitar esta foto?')) {
     const ruta = fotos[quitar];
     await guardarFotos(m, fotos.filter((_, i) => i !== quitar));
@@ -1849,6 +1855,73 @@ async function agregarFactura(id) {
   if (!archivos.length) return;
   await agregarFotos(est.movimientos.find((x) => x.id === id), archivos);
   pintar(true);
+}
+
+// ── HISTORIAL DE ABONOS de una deuda ──
+async function historialAbonos(id) {
+  const d = deuda(id);
+  const lista = abonosDe(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)));
+  const base = new Date(d.saldo_desde); base.setSeconds(0, 0);
+  const total = lista.reduce((s, m) => s + Number(m.monto), 0);
+  const promesa = dialogo({
+    titulo: `📜 Abonos a ${esc(d.nombre)}`,
+    cuerpo: !lista.length ? '<p class="ayuda">Todavía no hay abonos conectados a esta deuda. Cuando pagues, en la Bandeja toca <b>"💳 Es abono a una deuda"</b>.</p>' : `
+      <p class="ayuda">${lista.length} ${lista.length === 1 ? 'abono' : 'abonos'} · en total <b>${pesos(total)}</b></p>
+      <ul class="cambios historial">${lista.map((m) => {
+        const contado = Date.parse(fechaMov(m)) >= base.getTime() || abonosOk().includes(m.id);
+        const n = fotosDe(m).length;
+        return `<li><span><b>${fmtCorta.format(new Date(fechaMov(m)))}</b>
+            <small>${esc(m.nota || m.contraparte || '')}${contado ? '' : ' · <span class="tarde">no se restó</span>'}</small>
+            ${n ? `<button type="button" class="enlace" data-ver-fotos="${m.id}">🧾 ${textoFotos(n)}</button>` : ''}</span>
+          <b>${pesos(m.monto)}</b></li>`;
+      }).join('')}</ul>`,
+    aceptar: 'Cerrar',
+  });
+  const dl = dialogo.ultimo;
+  let ver = null;
+  dl.querySelectorAll('[data-ver-fotos]').forEach((b) => b.addEventListener('click', () => { ver = b.dataset.verFotos; dl.close(); }));
+  await promesa;
+  if (ver) verFactura(ver);
+}
+
+// ── "YA LO PAGUÉ": conectar el pago que hiciste (o solo pasar la fecha) ──
+async function yaPague(id) {
+  const d = deuda(id);
+  const hace = Date.now() - 20 * 864e5;
+  const candidatos = movReales().filter((m) => m.tipo === 'gasto' && !m.deuda_id && !esInterno(m) && Date.parse(fechaMov(m)) >= hace)
+    .sort((a, b) => Math.abs(Number(a.monto) - (Number(d.cuota) || 0)) - Math.abs(Number(b.monto) - (Number(d.cuota) || 0))).slice(0, 12);
+  const r = await dialogo({
+    titulo: `✓ Ya le pagué a ${esc(d.nombre)}`,
+    cuerpo: `<p class="ayuda">¿Con cuál movimiento le pagaste? Así se resta de lo que debes y la fecha pasa al siguiente pago.</p>
+      <div class="opciones-deuda">${candidatos.map((m, i) => `
+        <label class="opcion"><input type="radio" name="mov" value="${m.id}" ${i ? '' : 'checked'}>
+          <span><b>${pesos(m.monto)}</b> · ${esc(m.contraparte || '')} <small>${fmtCorta.format(new Date(fechaMov(m)))}</small></span></label>`).join('')}
+        <label class="opcion"><input type="radio" name="mov" value="fecha" ${candidatos.length ? '' : 'checked'}>
+          <span><b>No está en la app</b> <small>solo pasar la fecha al siguiente pago${d.proximo_pago ? ` (${diaCorto(sumarMes(d.proximo_pago))})` : ''}</small></span></label>
+      </div>`,
+    aceptar: 'Guardar',
+  });
+  if (!r) return;
+  if (r.mov !== 'fecha') return abonar(r.mov, d.id);
+  Object.assign(d, await est.datos.actualizarDeuda(d.id, { proximo_pago: d.proximo_pago ? sumarMes(d.proximo_pago) : null }));
+  aviso(`Listo · próximo pago ${d.proximo_pago ? diaCorto(d.proximo_pago) : 'sin fecha'}`);
+  pintar(true);
+}
+
+// Lee las fotos de un abono (ej: el comprobante de Addi) para actualizar la deuda: saldo, próximo pago, compras.
+async function leerFotosDeuda(movId) {
+  const m = est.movimientos.find((x) => x.id === movId);
+  let r;
+  try {
+    cargando('Preparando el lector…<small>La primera vez tarda un poquito</small>');
+    const blobs = await Promise.all(fotosDe(m).map(async (f) => (await fetch(await est.datos.urlFactura(f))).blob()));
+    const textos = await leerImagenes(blobs);
+    r = juntarCapturas(textos.map((t) => leerCaptura(t)));
+  } finally { cargando(null); }
+  if (!r.compras.length && !r.cuota && !r.proximo_pago && !r.pago_total) {
+    return aviso('No encontré datos de la deuda en esas fotos. Funciona mejor con la pantalla del detalle de la deuda en la app de Addi o Sistecrédito.', 'error');
+  }
+  await revisarCaptura(r, m.deuda_id);
 }
 
 // ── ME PRESTARON PLATA: el ingreso queda en "Favores" y la plata queda como deuda ──
@@ -2509,7 +2582,7 @@ function tarjetaRecurrente(d) {
           <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca ${cal.palabra.includes('@') ? 'citas de' : ''} «${esc(cal.palabra)}»</small>
         </div>` : ''}
       <div class="deuda-pie">${ultimo ? `<button class="enlace" data-accion="corregir-abonos" data-id="${d.id}">✏️ ¿Qué pagué?</button>` : '<span></span>'}
-        <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
+        ${ultimo ? `<button class="enlace ayuda" data-accion="historial-abonos" data-id="${d.id}">Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))} · <b>Ver todos ›</b></button>` : '<span class="ayuda">Sin abonos todavía</span>'}
       </div>
     </article>`;
 }
@@ -2547,10 +2620,11 @@ function tarjetaDeuda(d) {
               <span class="compra-nombre">${esc(c.nombre)}</span><span class="compra-cuotas">✓ Pagada</span>
             </button>`).join('')}
         </div>` : ''}
+      ${d.proximo_pago && f > 0 && diasHasta(d.proximo_pago) <= 10 ? `<button class="btn btn-suave btn-chico btn-ya-pague" data-accion="ya-pague" data-id="${d.id}">✓ Ya pagué la del ${diaCorto(d.proximo_pago)}</button>` : ''}
       ${abonosSinContar(d).length ? `<button class="alerta alerta-respaldo" data-accion="revisar-abonos" data-id="${d.id}">⚠️ ${abonosSinContar(d).length === 1 ? 'Hay un abono que no se restó' : `Hay ${abonosSinContar(d).length} abonos que no se restaron`}. <b>Revisar ›</b></button>` : ''}
       <div class="deuda-pie">
         ${d.tipo === 'entidad' ? `<button class="enlace" data-accion="nueva-compra" data-id="${d.id}">+ Agregar compra</button>` : '<span></span>'}
-        <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
+        ${ultimo ? `<button class="enlace ayuda" data-accion="historial-abonos" data-id="${d.id}">Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))} · <b>Ver todos ›</b></button>` : '<span class="ayuda">Sin abonos todavía</span>'}
       </div>
     </article>`;
 }
@@ -2948,9 +3022,9 @@ async function deudaDesdeCaptura() {
   await revisarCaptura(r);
 }
 
-async function revisarCaptura(r) {
+async function revisarCaptura(r, deudaId = null) {
   const nombreEnt = r.entidad || '';
-  const existente = soloDeudas().find((d) => nombreEnt && normalizarClave(d.nombre) === normalizarClave(nombreEnt));
+  const existente = (deudaId && deuda(deudaId)?.tipo === 'entidad' ? deuda(deudaId) : null) || soloDeudas().find((d) => nombreEnt && normalizarClave(d.nombre) === normalizarClave(nombreEnt));
   const comprasExistentes = (deudaId) => est.compras.filter((c) => c.deuda_id === deudaId);
   const coincideCompra = (deudaId, nombre) => {
     const k = normalizarClave(nombre);
