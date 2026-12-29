@@ -643,3 +643,5 @@ textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento
 .resto { font-weight: 700; margin-top: 8px; }
 .ed-factura { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; }
 .factura-img { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 12px; background: #f4f4f4; }
+.factura-foto { margin: 0 0 14px; }
+.factura-foto figcaption { display: flex; justify-content: space-between; gap: 10px; padding-top: 6px; }

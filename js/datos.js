@@ -90,7 +90,7 @@ function datosNube(sb) {
     async guardarPreferencia(clave, valor) { ok(await sb.from('preferencias').upsert({ clave, valor })); },
     // Fotos de facturas (carpeta privada "facturas" de Supabase)
     async subirFactura(movId, blob) {
-      const ruta = `${movId}-${Date.now()}.jpg`;
+      const ruta = `${movId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
       ok(await sb.storage.from('facturas').upload(ruta, blob, { contentType: 'image/jpeg' }));
       return ruta;
     },

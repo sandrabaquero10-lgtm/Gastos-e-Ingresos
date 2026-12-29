@@ -434,6 +434,7 @@ raiz.addEventListener('click', async (e) => {
     ahorrar: () => ahorrar(id, Number(b.dataset.meta)),
     'revisar-calendario': () => revisarCalendario(Number(id)),
     'corregir-abonos': () => corregirAbonos(Number(id)),
+    'revisar-abonos': () => revisarAbonos(Number(id)),
     'editar-me-deben': () => editarMeDeben(Number(id)),
     'nueva-deuda': () => editarDeuda(null),
     'nuevo-servicio': () => editarServicio(null),
@@ -625,7 +626,7 @@ function tarjeta(m) {
         <button class="enlace" data-accion="original">Ver mensaje original</button>
         <span class="pie-der">
           ${esInterno(m) || m.subtipo === 'bolsillo' ? '' : `<button class="enlace" data-accion="dividir" data-id="${m.id}">✂️ Dividir</button>`}
-          ${est.facturasListas ? `<button class="enlace" data-accion="${m.adjunto ? 'ver-factura' : 'agregar-factura'}" data-id="${m.id}">🧾 ${m.adjunto ? 'Factura' : '+ Factura'}</button>` : ''}
+          ${est.facturasListas ? `<button class="enlace" data-accion="${m.adjunto ? 'ver-factura' : 'agregar-factura'}" data-id="${m.id}">🧾 ${m.adjunto ? textoFotos(fotosDe(m).length) : '+ Factura'}</button>` : ''}
           <button class="enlace" data-accion="editar" data-id="${m.id}">Editar</button>
         </span>
       </div>
@@ -1777,48 +1778,76 @@ async function achicarFoto(archivo) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.75));
 }
-async function guardarFactura(m, archivo) {
-  cargando('Guardando la foto…');
+// Un movimiento puede tener varias fotos. En "adjunto" se guarda una ruta, o varias como lista (JSON).
+function fotosDe(m) {
+  if (!m?.adjunto) return [];
+  if (m.adjunto.startsWith('[')) { try { return JSON.parse(m.adjunto); } catch { return []; } }
+  return [m.adjunto];
+}
+const textoFotos = (n) => `${n} ${n === 1 ? 'foto' : 'fotos'}`;
+async function guardarFotos(m, lista) {
+  Object.assign(m, await est.datos.actualizarMovimiento(m.id, { adjunto: !lista.length ? null : lista.length === 1 ? lista[0] : JSON.stringify(lista) }));
+}
+async function agregarFotos(m, archivos) {
+  if (!archivos.length) return;
+  const nuevas = [];
   try {
-    const ruta = await est.datos.subirFactura(m.id, await achicarFoto(archivo));
-    const antes = m.adjunto;
-    Object.assign(m, await est.datos.actualizarMovimiento(m.id, { adjunto: ruta }));
-    if (antes) await est.datos.borrarFactura(antes).catch(() => {});
-  } finally { cargando(null); }
-  aviso('🧾 Factura guardada');
+    for (let i = 0; i < archivos.length; i++) {
+      cargando(archivos.length > 1 ? `Guardando foto ${i + 1} de ${archivos.length}…` : 'Guardando la foto…');
+      nuevas.push(await est.datos.subirFactura(m.id, await achicarFoto(archivos[i])));
+    }
+  } finally {
+    if (nuevas.length) await guardarFotos(m, [...fotosDe(m), ...nuevas]).catch((e) => aviso(e.message, 'error'));
+    cargando(null);
+  }
+  aviso(nuevas.length > 1 ? `🧾 ${nuevas.length} fotos guardadas` : '🧾 Foto guardada');
 }
 async function verFactura(id) {
   const m = est.movimientos.find((x) => x.id === id);
-  const url = await est.datos.urlFactura(m.adjunto);
-  const r = await dialogo({
+  const fotos = fotosDe(m);
+  const urls = await Promise.all(fotos.map((f) => est.datos.urlFactura(f)));
+  const promesa = dialogo({
     titulo: `🧾 ${esc(m.contraparte || 'Factura')}`,
-    cuerpo: `<img class="factura-img" src="${esc(url)}" alt="Foto de la factura">
-      <p class="ayuda">${pesos(m.monto)} · ${fmtCorta.format(new Date(fechaMov(m)))}</p>
-      <a class="btn btn-suave btn-ancho" href="${esc(url)}" target="_blank" rel="noopener" download="factura.jpg">Abrir / descargar</a>`,
+    cuerpo: `<p class="ayuda">${pesos(m.monto)} · ${fmtCorta.format(new Date(fechaMov(m)))} · ${textoFotos(fotos.length)}</p>
+      ${urls.map((u, i) => `
+        <figure class="factura-foto">
+          <img class="factura-img" src="${esc(u)}" alt="Foto ${i + 1}">
+          <figcaption>
+            <a class="enlace" href="${esc(u)}" target="_blank" rel="noopener" download="factura-${i + 1}.jpg">Abrir / descargar</a>
+            <button type="button" class="enlace tarde" data-quitar-foto="${i}">Quitar esta foto</button>
+          </figcaption>
+        </figure>`).join('')}
+      <button type="button" class="btn btn-suave btn-ancho" data-mas-fotos>📷 Agregar más fotos</button>`,
     aceptar: 'Cerrar',
-    peligro: 'Quitar foto',
   });
-  if (r?.__peligro && confirm('¿Quitar la foto de esta factura?')) {
-    const ruta = m.adjunto;
-    Object.assign(m, await est.datos.actualizarMovimiento(m.id, { adjunto: null }));
+  const dl = dialogo.ultimo;
+  let quitar = null, mas = false;
+  dl.querySelectorAll('[data-quitar-foto]').forEach((b) => b.addEventListener('click', () => { quitar = Number(b.dataset.quitarFoto); dl.close(); }));
+  dl.querySelector('[data-mas-fotos]').addEventListener('click', () => { mas = true; dl.close(); });
+  await promesa;
+  if (mas) return agregarFactura(id);
+  if (quitar != null && confirm('¿Quitar esta foto?')) {
+    const ruta = fotos[quitar];
+    await guardarFotos(m, fotos.filter((_, i) => i !== quitar));
     await est.datos.borrarFactura(ruta).catch(() => {});
     aviso('Foto quitada'); pintar(true);
+    if (fotosDe(m).length) return verFactura(id);
   }
 }
-// Botón "agregar factura" desde cualquier lado (abre la cámara o la galería).
-function pedirFoto() {
+// Abre la cámara o la galería. Se pueden escoger varias fotos a la vez.
+function pedirFotos() {
   return new Promise((ok) => {
     const i = document.createElement('input');
-    i.type = 'file'; i.accept = 'image/*';
-    i.onchange = () => ok(i.files[0] || null);
+    i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
+    i.onchange = () => ok([...i.files]);
     i.click();
   });
 }
 async function agregarFactura(id) {
   if (!est.facturasListas) return aviso('Primero ejecuta la actualización 08 en Supabase', 'error');
-  const archivo = await pedirFoto();
-  if (!archivo) return;
-  await guardarFactura(est.movimientos.find((x) => x.id === id), archivo);
+  const archivos = await pedirFotos();
+  if (!archivos.length) return;
+  await agregarFotos(est.movimientos.find((x) => x.id === id), archivos);
   pintar(true);
 }
 
@@ -2119,13 +2148,56 @@ async function descontarPago(d, movId) {
   const m = est.movimientos.find((x) => x.id === movId);
   const t = new Date(fechaMov(m)); t.setSeconds(0, 0);
   const base = new Date(d.saldo_desde); base.setSeconds(0, 0);
-  const nuevos = pagosRecibidos(d, movReales()).filter((p) => { const f = Date.parse(fechaMov(p)); return f >= t.getTime() && f < base.getTime(); })
+  const nuevos = (d.tipo === 'me_deben' ? pagosRecibidos : abonosDe)(d, movReales()).filter((p) => { const f = Date.parse(fechaMov(p)); return f >= t.getTime() && f < base.getTime(); })
     .reduce((s, p) => s + Number(p.monto), 0);
   Object.assign(d, await est.datos.actualizarDeuda(d.id, { saldo: Number(d.saldo || 0) + nuevos - Number(m.monto), saldo_desde: t.toISOString() }));
-  const e = debeHoy(d);
-  aviso(e.debe <= 0 ? `🎉 ${d.nombre} quedó al día contigo` : `Listo · ${d.nombre} te debe ${pesos(e.debe)}`);
+  if (d.tipo === 'me_deben') {
+    const e = debeHoy(d);
+    aviso(e.debe <= 0 ? `🎉 ${d.nombre} quedó al día contigo` : `Listo · ${d.nombre} te debe ${pesos(e.debe)}`);
+  } else {
+    const f = falta(d);
+    aviso(f <= 0 ? `🎉 ¡Terminaste de pagarle a ${d.nombre}!` : `Listo · te faltan ${pesos(f)} con ${d.nombre}`);
+  }
   pintar(true);
   return d;
+}
+
+// Abonos a una deuda tuya que quedaron ANTES de la fecha en que anotaste cuánto debías, y por eso no
+// se restaron. Solo los de la semana anterior a esa fecha, y los que no marcaste como "ya estaba incluido".
+const abonosOk = () => est.preferencias.abonos_ok || [];
+function abonosSinContar(d) {
+  const base = new Date(d.saldo_desde); base.setSeconds(0, 0);
+  return abonosDe(d, movReales()).filter((m) => {
+    const f = Date.parse(fechaMov(m));
+    return f < base.getTime() && f >= base.getTime() - 7 * 864e5 && !abonosOk().includes(m.id);
+  });
+}
+async function revisarAbonos(id) {
+  const d = deuda(id);
+  const lista = abonosSinContar(d);
+  if (!lista.length) return aviso('Todos tus abonos ya están descontados ✓');
+  const promesa = dialogo({
+    titulo: `Abonos a ${esc(d.nombre)}`,
+    cuerpo: `<p class="ayuda">Anotaste lo que debías el <b>${fmtCorta.format(new Date(d.saldo_desde))}</b>. Estos abonos son de antes, por eso no se restaron. Si lo que anotaste <b>ya tenía en cuenta</b> el abono, toca "Ya estaba incluido".</p>
+      <ul class="cambios">${lista.map((m) => `
+        <li><span><b>${pesos(m.monto)}</b> <small>${fmtCorta.format(new Date(fechaMov(m)))}</small></span>
+          <span><button type="button" class="btn btn-primario btn-chico" data-descontar="${m.id}">Descontar</button>
+          <button type="button" class="enlace" data-incluido="${m.id}">Ya estaba incluido</button></span></li>`).join('')}</ul>`,
+    aceptar: 'Cerrar',
+  });
+  const dl = dialogo.ultimo;
+  let accion = null;
+  dl.querySelectorAll('[data-descontar]').forEach((b) => b.addEventListener('click', () => { accion = ['descontar', b.dataset.descontar]; dl.close(); }));
+  dl.querySelectorAll('[data-incluido]').forEach((b) => b.addEventListener('click', () => { accion = ['ok', b.dataset.incluido]; dl.close(); }));
+  await promesa;
+  if (!accion) return;
+  if (accion[0] === 'descontar') await descontarPago(d, accion[1]);
+  else {
+    const ok = [...abonosOk(), accion[1]];
+    await est.datos.guardarPreferencia('abonos_ok', ok); est.preferencias.abonos_ok = ok;
+    aviso('Listo'); pintar(true);
+  }
+  if (abonosSinContar(d).length) return revisarAbonos(id);
 }
 
 // Bandeja: "Me pagó alguien que me debe" → ¿quién?
@@ -2475,6 +2547,7 @@ function tarjetaDeuda(d) {
               <span class="compra-nombre">${esc(c.nombre)}</span><span class="compra-cuotas">✓ Pagada</span>
             </button>`).join('')}
         </div>` : ''}
+      ${abonosSinContar(d).length ? `<button class="alerta alerta-respaldo" data-accion="revisar-abonos" data-id="${d.id}">⚠️ ${abonosSinContar(d).length === 1 ? 'Hay un abono que no se restó' : `Hay ${abonosSinContar(d).length} abonos que no se restaron`}. <b>Revisar ›</b></button>` : ''}
       <div class="deuda-pie">
         ${d.tipo === 'entidad' ? `<button class="enlace" data-accion="nueva-compra" data-id="${d.id}">+ Agregar compra</button>` : '<span></span>'}
         <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
@@ -2579,13 +2652,32 @@ async function trasAbono(m, d, sumar = []) {
   const cambios = {};
   const clave = m.origen === 'sms' ? normalizarClave(m.contraparte) : '';
   if (clave && !sugerirDeuda(m.contraparte, [d])) cambios.claves = [...(d.claves || []), clave];
-  const quedan = falta(d);
+  let quedan = falta(d);
   if (seSuma(d)) {
     // La fecha de una deuda que se suma sola no se mueve: es el punto de partida de los cobros.
     if (Object.keys(cambios).length) Object.assign(d, await est.datos.actualizarDeuda(d.id, cambios));
     aviso(quedan <= 0 ? `🎉 Quedaste al día con ${d.nombre}` : `Pago guardado · todavía le debes ${pesos(quedan)} a ${d.nombre}`);
     return pintar();
   }
+  // Abono de antes de la fecha en que anotaste lo que debías: no se restaría. Se pregunta.
+  const base = new Date(d.saldo_desde); base.setSeconds(0, 0);
+  if (Date.parse(fechaMov(m)) < base.getTime()) {
+    const r = await dialogo({
+      titulo: `Abono a ${esc(d.nombre)}`,
+      cuerpo: `<p class="ayuda">Este abono es del <b>${fmtCorta.format(new Date(fechaMov(m)))}</b>, de antes de que anotaras lo que debías (${fmtCorta.format(new Date(d.saldo_desde))}). ¿Lo resto de lo que debes?</p>
+        <p class="ayuda">Si lo que anotaste ya tenía en cuenta este abono, toca la ✕.</p>`,
+      aceptar: `Sí, restar ${pesos(m.monto)}`,
+    });
+    if (r) {
+      Object.assign(d, await est.datos.actualizarDeuda(d.id, { saldo: Number(d.saldo || 0) - Number(m.monto) }));
+      const ok = [...abonosOk(), m.id];
+      await est.datos.guardarPreferencia('abonos_ok', ok); est.preferencias.abonos_ok = ok;
+    } else {
+      const ok = [...abonosOk(), m.id];
+      await est.datos.guardarPreferencia('abonos_ok', ok); est.preferencias.abonos_ok = ok;
+    }
+  }
+  quedan = falta(d);
   const sigue = siguientePago(d.proximo_pago, fechaMov(m));
   if (quedan <= 0 || (comprasDe(d).length && comprasDe(d).every(compraTerminada))) cambios.proximo_pago = null;
   else if (sigue !== d.proximo_pago) cambios.proximo_pago = sigue;
@@ -3171,9 +3263,9 @@ async function abrirEditor(m) {
         .map((d) => `<option value="${d.id}" ${d.id === base.deuda_id ? 'selected' : ''}>${esc(d.nombre)}</option>`).join('')}</select></label>` : ''}
       <label>Nota (opcional)<input name="nota" placeholder="¿De qué fue?" value="${esc(base.nota || '')}"></label>
       ${est.facturasListas ? `<div class="ed-factura">
-        <span>🧾 Factura: <b id="ed-fac-txt">${base.adjunto ? 'tiene foto' : 'sin foto'}</b></span>
+        <span>🧾 Factura: <b id="ed-fac-txt">${base.adjunto ? textoFotos(fotosDe(base).length) : 'sin fotos'}</b></span>
         ${base.adjunto ? '<button type="button" class="enlace" id="ed-fac-ver">Ver</button>' : ''}
-        <button type="button" class="enlace" id="ed-fac">${base.adjunto ? 'Cambiar' : '📷 Agregar foto'}</button>
+        <button type="button" class="enlace" id="ed-fac">📷 Agregar ${base.adjunto ? 'más' : 'fotos'}</button>
       </div>` : ''}
       ${!nuevo && base.tipo && !esInterno(base) && !base.deuda_id ? '<button type="button" class="enlace" id="ed-dividir">✂️ Dividir en varias categorías</button>' : ''}
       ${!nuevo && base.tipo === 'ingreso' && !esInterno(base) && !base.deuda_id && est.deudasListas ? '<button type="button" class="enlace" id="ed-prestamo">💸 Fue plata que me prestaron</button>' : ''}
@@ -3213,10 +3305,10 @@ async function abrirEditor(m) {
   d.querySelector('#ed-deuda')?.addEventListener('change', (e) => { deudaSel = Number(e.target.value) || null; pintarEd(); });
   d.querySelector('#ed-cobro')?.addEventListener('change', (e) => { cobroSel = Number(e.target.value) || null; pintarEd(); });
   d._recoger = () => ({ tipo, ambito, categoria_id: catId, interno });
-  let fotoNueva = null;
+  let fotosNuevas = [];
   d.querySelector('#ed-fac')?.addEventListener('click', async () => {
-    const f = await pedirFoto();
-    if (f) { fotoNueva = f; d.querySelector('#ed-fac-txt').textContent = '📷 foto lista (se guarda al guardar)'; }
+    const f = await pedirFotos();
+    if (f.length) { fotosNuevas = [...fotosNuevas, ...f]; d.querySelector('#ed-fac-txt').textContent = `📷 ${textoFotos(fotosNuevas.length)} lista${fotosNuevas.length === 1 ? '' : 's'} (se guardan al guardar)`; }
   });
   d.querySelector('#ed-fac-ver')?.addEventListener('click', () => { d.close(); verFactura(m.id); });
   d.querySelector('#ed-dividir')?.addEventListener('click', () => { d.close(); dividirMovimiento(m.id); });
@@ -3253,8 +3345,8 @@ async function abrirEditor(m) {
     Object.assign(m, guardado);
   }
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
-  if (fotoNueva) {
-    try { await guardarFactura(est.movimientos.find((x) => x.id === guardado.id) || guardado, fotoNueva); }
+  if (fotosNuevas.length) {
+    try { await agregarFotos(est.movimientos.find((x) => x.id === guardado.id) || guardado, fotosNuevas); }
     catch (e) { aviso('No se pudo guardar la foto: ' + e.message, 'error'); }
   }
   if (deudaId && deudaId !== base.deuda_id && r.interno) return trasAhorro(guardado, deuda(deudaId));
