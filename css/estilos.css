@@ -649,3 +649,4 @@ textarea:focus { border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento
 .deuda-pie .enlace.ayuda { text-align: right; font-weight: 400; }
 .historial li { align-items: flex-start; }
 .historial li > span { display: grid; gap: 2px; }
+.btn-historial { margin: 10px 0 2px; }

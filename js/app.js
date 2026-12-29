@@ -1858,6 +1858,14 @@ async function agregarFactura(id) {
 }
 
 // ── HISTORIAL DE ABONOS de una deuda ──
+// A qué compras o sesiones fue el abono (si lo dijiste al guardarlo).
+function detalleAbono(d, m) {
+  const compras = abonosCompras()[m.id];
+  if (compras) return `<small>${Object.entries(compras).map(([cid, v]) => `${esc(est.compras.find((c) => c.id === Number(cid))?.nombre || 'Compra')}: ${pesos(v)}`).join(' · ')}</small>`;
+  const ses = asignaciones()[m.id];
+  if (ses) return `<small>Pagó: ${ses.map((k) => (k === 'antes' ? 'lo que debías antes' : `sesión del ${diaCorto(k)}`)).join(', ')}</small>`;
+  return '';
+}
 async function historialAbonos(id) {
   const d = deuda(id);
   const lista = abonosDe(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)));
@@ -1872,6 +1880,7 @@ async function historialAbonos(id) {
         const n = fotosDe(m).length;
         return `<li><span><b>${fmtCorta.format(new Date(fechaMov(m)))}</b>
             <small>${esc(m.nota || m.contraparte || '')}${contado ? '' : ' · <span class="tarde">no se restó</span>'}</small>
+            ${detalleAbono(d, m)}
             ${n ? `<button type="button" class="enlace" data-ver-fotos="${m.id}">🧾 ${textoFotos(n)}</button>` : ''}</span>
           <b>${pesos(m.monto)}</b></li>`;
       }).join('')}</ul>`,
@@ -2581,8 +2590,9 @@ function tarjetaRecurrente(d) {
           <button class="btn btn-suave btn-chico" data-accion="revisar-calendario" data-id="${d.id}">🔄 Revisar calendario</button>
           <small class="${revisado == null || revisado >= 7 ? 'tarde' : ''}">${revisado == null ? 'Todavía no lo has revisado' : revisado === 0 ? 'Revisado hoy' : `Revisado hace ${revisado} ${revisado === 1 ? 'día' : 'días'}`} · busca ${cal.palabra.includes('@') ? 'citas de' : ''} «${esc(cal.palabra)}»</small>
         </div>` : ''}
+      <button class="btn btn-suave btn-chico btn-historial" data-accion="historial-abonos" data-id="${d.id}">📜 Historial de pagos${abonosDe(d, movReales()).length ? ` (${abonosDe(d, movReales()).length})` : ''}</button>
       <div class="deuda-pie">${ultimo ? `<button class="enlace" data-accion="corregir-abonos" data-id="${d.id}">✏️ ¿Qué pagué?</button>` : '<span></span>'}
-        ${ultimo ? `<button class="enlace ayuda" data-accion="historial-abonos" data-id="${d.id}">Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))} · <b>Ver todos ›</b></button>` : '<span class="ayuda">Sin abonos todavía</span>'}
+        <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
       </div>
     </article>`;
 }
@@ -2621,9 +2631,10 @@ function tarjetaDeuda(d) {
             </button>`).join('')}
         </div>` : ''}
       ${abonosSinContar(d).length ? `<button class="alerta alerta-respaldo" data-accion="revisar-abonos" data-id="${d.id}">⚠️ ${abonosSinContar(d).length === 1 ? 'Hay un abono que no se restó' : `Hay ${abonosSinContar(d).length} abonos que no se restaron`}. <b>Revisar ›</b></button>` : ''}
+      <button class="btn btn-suave btn-chico btn-historial" data-accion="historial-abonos" data-id="${d.id}">📜 Historial de pagos${abonos.length ? ` (${abonos.length})` : ''}</button>
       <div class="deuda-pie">
         ${d.tipo === 'entidad' ? `<button class="enlace" data-accion="nueva-compra" data-id="${d.id}">+ Agregar compra</button>` : '<span></span>'}
-        ${ultimo ? `<button class="enlace ayuda" data-accion="historial-abonos" data-id="${d.id}">Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))} · <b>Ver todos ›</b></button>` : '<span class="ayuda">Sin abonos todavía</span>'}
+        <span class="ayuda">${ultimo ? `Último abono: ${pesos(ultimo.monto)} · ${fmtCorta.format(new Date(fechaMov(ultimo)))}` : 'Sin abonos todavía'}</span>
       </div>
     </article>`;
 }
@@ -2704,8 +2715,15 @@ const abonadoCompra = (c) => Object.values(abonosCompras()).reduce((s, x) => s +
 const cuotaDeCompra = (c, d) => (c.valor && c.cuotas_total ? c.valor / c.cuotas_total : Number(d.cuota) || 0);
 // Busca en el texto de la captura el valor que aparece junto al nombre de cada compra.
 function montosDeCaptura(texto, compras) {
-  const lineas = String(texto || '').split(/\n/).map((l) => l.trim()).filter(Boolean);
-  const valor = (l) => { const x = /\$\s?(\d{1,3}(?:[.,]\d{3})+|\d{4,})/.exec(l || ''); return x ? Number(x[1].replace(/[.,]/g, '')) : null; };
+  let lineas = String(texto || '').split(/\n/).map((l) => l.trim()).filter(Boolean);
+  // En Addi lo que importa está debajo de "Abono a compras" (arriba está el detalle del pago).
+  const desde = lineas.findIndex((l) => /abono\s*a\s*compras/i.test(l));
+  if (desde >= 0) lineas = lineas.slice(desde + 1);
+  // "$ 40.185,12" → 40185 (se redondean los centavos).
+  const valor = (l) => {
+    const x = /\$\s?(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:,(\d{1,2}))?/.exec(l || '');
+    return x ? Math.round(Number(x[1].replace(/[.,]/g, '')) + (x[2] ? Number(x[2].padEnd(2, '0')) / 100 : 0)) : null;
+  };
   const res = {};
   for (const c of compras) {
     const k = normalizarClave(c.nombre).split(' ').filter((w) => w.length > 2);
@@ -2740,8 +2758,9 @@ async function preguntarCompras(m, d) {
   const pintarRep = () => {
     const suma = vivas.reduce((s, c) => s + aNumero(dl.querySelector(`[name=a${c.id}]`).value), 0);
     const p = dl.querySelector('#repartido');
-    p.textContent = !suma ? '' : suma === total ? '✓ Todo repartido' : suma < total ? `Repartido ${pesos(suma)} de ${pesos(total)}` : `Te pasaste por ${pesos(suma - total)}`;
-    p.className = 'resto ' + (suma === total ? 'monto-ingreso' : suma > total ? 'tarde' : 'ayuda');
+    const cuadra = Math.abs(suma - total) <= 5; // por los centavos que redondea Addi
+    p.textContent = !suma ? '' : cuadra ? '✓ Todo repartido' : suma < total ? `Repartido ${pesos(suma)} de ${pesos(total)}` : `Te pasaste por ${pesos(suma - total)}`;
+    p.className = 'resto ' + (cuadra ? 'monto-ingreso' : suma > total ? 'tarde' : 'ayuda');
   };
   dl.addEventListener('input', pintarRep); pintarRep();
   const btnLeer = dl.querySelector('#leer-captura-abono');
