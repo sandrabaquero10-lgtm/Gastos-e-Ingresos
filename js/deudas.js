@@ -49,8 +49,12 @@ export function teDebe(d, movimientos, hoy, citas = null) {
   const pagado = pagos
     .filter((m) => new Date(fechaDe(m)).getTime() >= desde)
     .reduce((s, m) => s + Number(m.monto), 0);
-  const debe = Number(d.saldo || 0) + cobros * Number(d.cuota || 0) - pagado;
-  return { debe, cobros, pagado, proximo: !citas && d.cuota && d.proximo_pago ? fechaCargo(d, cobros) : null };
+  // A alguien que te debe también se le suma lo que pagaste por él/ella (gastos unidos a esa persona).
+  const prestado = d.tipo === 'me_deben'
+    ? movimientos.filter((m) => m.deuda_id === d.id && m.tipo === 'gasto' && m.monto && new Date(fechaDe(m)).getTime() >= desde).reduce((s, m) => s + Number(m.monto), 0)
+    : 0;
+  const debe = Number(d.saldo || 0) + cobros * Number(d.cuota || 0) + prestado - pagado;
+  return { debe, cobros, pagado, prestado, proximo: !citas && d.cuota && d.proximo_pago ? fechaCargo(d, cobros) : null };
 }
 
 // ── AHORROS (metas) ──

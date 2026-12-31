@@ -803,10 +803,10 @@ function fila(m) {
   if (esInterno(m)) {
     return `
     <button class="fila" data-accion="editar" data-id="${m.id}">
-      <span class="fila-ico">${m.deuda_id && esMeta(m.deuda_id) ? esc(deuda(m.deuda_id).icono || '🐷') : '🔄'}</span>
+      <span class="fila-ico">${m.deuda_id && esMeta(m.deuda_id) ? esc(deuda(m.deuda_id).icono || '🐷') : m.deuda_id && deuda(m.deuda_id)?.tipo === 'me_deben' ? '🤝' : '🔄'}</span>
       <span class="fila-texto">
         <b>${esc(m.contraparte || 'Sin descripción')}</b>
-        <small>${m.adjunto ? '🧾 ' : ''}${m.deuda_id && esMeta(m.deuda_id) ? `🐷 ${m.tipo === 'ingreso' ? 'Sacaste de' : 'Ahorro ·'} ${esc(deuda(m.deuda_id).nombre)}` : 'Entre mis cuentas'}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
+        <small>${m.adjunto ? '🧾 ' : ''}${m.deuda_id && esMeta(m.deuda_id) ? `🐷 ${m.tipo === 'ingreso' ? 'Sacaste de' : 'Ahorro ·'} ${esc(deuda(m.deuda_id).nombre)}` : m.deuda_id && deuda(m.deuda_id)?.tipo === 'me_deben' ? `🤝 Te lo debe ${esc(deuda(m.deuda_id).nombre)}` : 'Entre mis cuentas'}${m.nota ? ` · ${esc(m.nota)}` : ''}</small>
         <small class="fecha-fila">${fmtCorta.format(new Date(fechaMov(m)))}</small>
       </span>
       <span class="monto-fila monto-interno">${m.tipo === 'ingreso' ? '+' : '−'}${pesos(m.monto)}</span>
@@ -1710,63 +1710,122 @@ async function moverAhorro(metaId, sacar = false) {
 async function dividirMovimiento(id) {
   const m = est.movimientos.find((x) => x.id === id);
   const total = Number(m.monto);
-  const opciones = (sel) => ['personal', 'trabajo'].map((a) => `
+  const gasto = m.tipo === 'gasto';
+  const puedeDeber = !!catCobros();
+  const personas = meDeben();
+  const opciones = (sel) => `
+    ${puedeDeber ? `<option value="debe">🤝 ${gasto ? 'Alguien me lo debe' : 'Pago de alguien que me debe'}</option>` : ''}
+    ${['personal', 'trabajo'].map((a) => `
     <optgroup label="${a === 'trabajo' ? 'Trabajo' : 'Personal'}">${est.categorias.filter((c) => c.activa && c.tipo === m.tipo && c.ambito === a && !c.especial)
-      .map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icono)} ${esc(c.nombre)}</option>`).join('')}</optgroup>`).join('');
+      .map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icono)} ${esc(c.nombre)}</option>`).join('')}</optgroup>`).join('')}`;
   const filaParte = (i, monto, cat) => `
     <div class="parte" data-parte="${i}">
       <div class="dos">
         <label class="campo-monto">Parte ${i + 1}${campoPesos('m' + i, monto)}</label>
         <label>Categoría<select name="c${i}"><option value="">Escoge…</option>${opciones(cat)}</select></label>
       </div>
+      <div class="parte-persona" hidden>
+        <label>¿Quién ${gasto ? 'te lo debe' : 'te pagó'}?<select name="p${i}">
+          ${personas.map((d) => `<option value="${d.id}">🤝 ${esc(d.nombre)}</option>`).join('')}
+          <option value="nueva">➕ Otra persona</option></select></label>
+        <input name="q${i}" placeholder="Nombre de la persona" hidden>
+      </div>
       <input name="n${i}" placeholder="Nota (opcional), ej: aseo">
     </div>`;
   const promesa = dialogo({
     titulo: '✂️ Dividir movimiento',
     cuerpo: `
-      <p class="ayuda"><b>${esc(m.contraparte || '')}</b> · ${pesos(total)}. Reparte el valor en partes, cada una con su categoría.</p>
+      <p class="ayuda"><b>${esc(m.contraparte || '')}</b> · ${pesos(total)}. Reparte el valor en partes, cada una con su categoría.${puedeDeber && gasto ? ' Si una parte la pagaste por otra persona, escoge <b>"🤝 Alguien me lo debe"</b>.' : ''}</p>
       <div id="partes">${filaParte(0, null, m.categoria_id)}${filaParte(1, null, null)}</div>
       <button type="button" class="enlace" id="mas-parte">+ Agregar otra parte</button>
-      <p class="resto" id="resto"></p>`,
+      <button type="button" class="resto" id="resto"></button>`,
     aceptar: 'Dividir',
   });
   const dl = dialogo.ultimo;
   let n = 2;
   const valores = () => [...Array(n).keys()].map((i) => aNumero(dl.querySelector(`[name=m${i}]`)?.value));
+  const restoActual = () => total - valores().reduce((s, v) => s + v, 0);
   const pintarResto = () => {
-    const resto = total - valores().reduce((s, v) => s + v, 0);
+    const resto = restoActual();
     const p = dl.querySelector('#resto');
-    p.textContent = resto === 0 ? '✓ Todo repartido' : resto > 0 ? `Falta repartir ${pesos(resto)}` : `Te pasaste por ${pesos(-resto)}`;
+    p.innerHTML = resto === 0 ? '✓ Todo repartido' : resto > 0 ? `Falta repartir ${pesos(resto)} <small>· toca aquí para ponerlo en la última parte</small>` : `Te pasaste por ${pesos(-resto)} <small>· toca aquí para quitarlo de la última parte</small>`;
     p.className = 'resto ' + (resto === 0 ? 'monto-ingreso' : 'tarde');
+  };
+  // Tocar "Falta repartir" pone lo que falta en la última parte vacía (o la suma a la última).
+  dl.querySelector('#resto').addEventListener('click', () => {
+    const resto = restoActual();
+    if (!resto) return;
+    const campos = [...Array(n).keys()].map((i) => dl.querySelector(`[name=m${i}]`));
+    const campo = campos.filter((c) => !aNumero(c.value)).pop() || campos[campos.length - 1];
+    const nuevo = Math.max(0, aNumero(campo.value) + resto);
+    campo.value = nuevo ? nuevo.toLocaleString('es-CO') : '';
+    pintarResto();
+  });
+  const pintarPersonas = () => {
+    for (let i = 0; i < n; i++) {
+      const caja = dl.querySelector(`[data-parte="${i}"] .parte-persona`);
+      caja.hidden = dl.querySelector(`[name=c${i}]`).value !== 'debe';
+      const sel = caja.querySelector('select');
+      caja.querySelector('input').hidden = caja.hidden || sel.value !== 'nueva';
+    }
   };
   dl.querySelector('#mas-parte').addEventListener('click', () => {
     dl.querySelector('#partes').insertAdjacentHTML('beforeend', filaParte(n++, null, null));
-    formatearPesos(dl.querySelector('#partes').lastElementChild); pintarResto();
+    formatearPesos(dl.querySelector('#partes').lastElementChild); pintarResto(); pintarPersonas();
   });
   dl.addEventListener('input', pintarResto);
-  formatearPesos(dl); pintarResto();
+  dl.addEventListener('change', pintarPersonas);
+  formatearPesos(dl); pintarResto(); pintarPersonas();
   dl._recoger = () => ({ n });
   const r = await promesa;
   if (!r) return;
-  const partes = [...Array(r.n).keys()].map((i) => ({ monto: aNumero(r['m' + i]), cat: Number(r['c' + i]) || null, nota: (r['n' + i] || '').trim() }))
-    .filter((p) => p.monto > 0);
+  const partes = [...Array(r.n).keys()].map((i) => ({
+    monto: aNumero(r['m' + i]), debe: r['c' + i] === 'debe', cat: Number(r['c' + i]) || null, nota: (r['n' + i] || '').trim(),
+    persona: r['p' + i] || (personas.length ? null : 'nueva'), nombre: (r['q' + i] || '').trim(),
+  })).filter((p) => p.monto > 0);
   if (partes.length < 2) return aviso('Escribe al menos dos partes', 'error');
   if (partes.reduce((s, p) => s + p.monto, 0) !== total) return aviso(`Las partes deben sumar ${pesos(total)}`, 'error');
-  if (partes.some((p) => !p.cat)) return aviso('Escoge la categoría de cada parte', 'error');
-  const nota = (p) => [p.nota, `parte de ${pesos(total)}`].filter(Boolean).join(' · ');
+  if (partes.some((p) => !p.cat && !p.debe)) return aviso('Escoge la categoría de cada parte', 'error');
+  if (partes.some((p) => p.debe && (p.persona || 'nueva') === 'nueva' && !p.nombre)) return aviso('Escribe el nombre de la persona', 'error');
+  // Personas nuevas que te deben (desde la fecha del movimiento, para que esta parte cuente).
+  const desde = new Date(fechaMov(m)); desde.setSeconds(0, 0);
+  const quien = {};
+  for (const p of partes.filter((x) => x.debe)) {
+    if (p.persona && p.persona !== 'nueva') { p.d = deuda(Number(p.persona)); continue; }
+    const k = normalizarClave(p.nombre);
+    if (!quien[k]) {
+      quien[k] = await est.datos.crearDeuda({ nombre: p.nombre, tipo: 'me_deben', icono: '🤝', saldo: 0, saldo_desde: desde.toISOString(),
+        claves: [k.split(' ')[0]].filter(Boolean), orden: 200 });
+      est.deudas.push(quien[k]);
+    }
+    p.d = quien[k];
+  }
+  const nota = (p) => [p.nota, p.debe ? (gasto ? `Lo pagaste por ${p.d.nombre}` : `Pago de ${p.d.nombre}`) : '', `parte de ${pesos(total)}`].filter(Boolean).join(' · ');
+  // Si la persona ya tenía su cuenta desde DESPUÉS de este movimiento, se le suma a lo que debe (si no, no contaría).
+  const ajustar = async (p) => {
+    if (!p.debe || !gasto) return;
+    const base = new Date(p.d.saldo_desde); base.setSeconds(0, 0);
+    if (desde.getTime() < base.getTime()) Object.assign(p.d, await est.datos.actualizarDeuda(p.d.id, { saldo: Number(p.d.saldo || 0) + p.monto }));
+  };
+  const campos = (p) => (p.debe
+    ? gasto
+      ? { categoria_id: null, ambito: null, subtipo: 'entre_cuentas', deuda_id: p.d.id }
+      : { categoria_id: catCobros()?.id ?? null, ambito: 'personal', subtipo: m.subtipo, deuda_id: p.d.id }
+    : { categoria_id: p.cat, ambito: categoria(p.cat).ambito, subtipo: m.subtipo, ...(est.deudasListas ? { deuda_id: null } : {}) });
   const [primera, ...resto] = partes;
-  Object.assign(m, await est.datos.actualizarMovimiento(m.id, {
-    monto: primera.monto, categoria_id: primera.cat, ambito: categoria(primera.cat).ambito, estado: 'clasificado', nota: nota(primera),
-  }));
+  Object.assign(m, await est.datos.actualizarMovimiento(m.id, { monto: primera.monto, ...campos(primera), estado: 'clasificado', nota: nota(primera) }));
+  await ajustar(primera);
   for (const p of resto) {
     est.movimientos.push(await est.datos.crearMovimiento({
-      origen: 'manual', estado: 'clasificado', tipo: m.tipo, subtipo: m.subtipo, monto: p.monto, contraparte: m.contraparte,
-      fecha: fechaMov(m), ambito: categoria(p.cat).ambito, categoria_id: p.cat, nota: nota(p), pregunta: false,
+      origen: 'manual', estado: 'clasificado', tipo: m.tipo, monto: p.monto, contraparte: m.contraparte,
+      fecha: fechaMov(m), ...campos(p), nota: nota(p), pregunta: false,
     }));
+    await ajustar(p);
   }
   est.movimientos.sort((a, b) => (fechaMov(b) || '').localeCompare(fechaMov(a) || ''));
   delete est.notas[id]; delete est.catTarjeta[id];
-  aviso(`✂️ Dividido en ${partes.length} partes`);
+  const deben = partes.filter((p) => p.debe);
+  aviso(`✂️ Dividido en ${partes.length} partes${deben.length && gasto ? ` · ${[...new Set(deben.map((p) => p.d.nombre))].join(' y ')} te debe${deben.length > 1 ? 'n' : ''} ${pesos(deben.reduce((s, p) => s + p.monto, 0))}` : ''}`);
   pintar(true);
 }
 
@@ -2197,6 +2256,7 @@ async function editarMeDeben(id, pre = {}) {
         <ul class="cambios">
           <li><span>Te debía el ${diaCorto(diaDe(d.saldo_desde))}</span><b>${pesos(d.saldo || 0)}</b></li>
           ${e.cobros ? `<li><span>+ ${e.cobros} ${e.cobros === 1 ? 'cuota' : 'cuotas'} de ${pesos(d.cuota)}</span><b>${pesos(e.cobros * d.cuota)}</b></li>` : ''}
+          ${e.prestado ? `<li><span>+ Lo que pagaste por ${esc(d.nombre)}</span><b>${pesos(e.prestado)}</b></li>` : ''}
           ${e.pagado ? `<li><span>− Lo que te pagó desde entonces</span><b class="monto-ingreso">−${pesos(e.pagado)}</b></li>` : ''}
           <li><span><b>Te debe hoy</b></span><b>${pesos(e.debe)}</b></li>
         </ul></details>` : ''}
@@ -3427,8 +3487,9 @@ async function abrirEditor(m) {
       <label>Descripción<input name="contraparte" required placeholder="Ej: Pago en efectivo · Cliente Boda" value="${esc(base.contraparte || '')}"></label>
       <label>Fecha y hora<input name="fecha" type="datetime-local" required value="${aInputFecha(fechaMov(base) || new Date())}"></label>
       <label class="check"><input type="checkbox" id="ed-interno" ${interno ? 'checked' : ''}> 🔄 Entre mis cuentas <small class="ayuda">(no cuenta como gasto ni ingreso)</small></label>
-      ${metas().length ? `<label id="ed-ahorro-caja">🐷 ¿Es de un ahorro?<select name="ahorro_id"><option value="">No</option>${metas()
-        .map((x) => `<option value="${x.id}" ${x.id === base.deuda_id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>` : ''}
+      ${metas().length || meDeben().length ? `<label id="ed-ahorro-caja">${metas().length ? '🐷 ¿Es de un ahorro' : ''}${metas().length && meDeben().length ? ' o ' : '🤝 '}${meDeben().length ? 'lo pagaste por alguien que te lo debe' : ''}?<select name="ahorro_id"><option value="">No</option>${metas()
+        .map((x) => `<option value="${x.id}" ${x.id === base.deuda_id ? 'selected' : ''}>🐷 ${esc(x.nombre)}</option>`).join('')}${meDeben()
+        .map((x) => `<option value="${x.id}" ${x.id === base.deuda_id ? 'selected' : ''}>🤝 ${esc(x.nombre)} me lo debe</option>`).join('')}</select></label>` : ''}
       <div class="segmentado" id="ed-ambito">
         <button type="button" data-v="personal">Personal</button><button type="button" data-v="trabajo">Trabajo</button>
       </div>

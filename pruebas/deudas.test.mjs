@@ -58,15 +58,15 @@ igual(serviciosNuevos([{ tipo: 'gasto', categoria_id: 4, contraparte: 'Empocalda
 {
   const daniel = { id: 9, tipo: 'me_deben', saldo: 0, saldo_desde: '2026-12-09T15:00:00Z', cuota: 7000, proximo_pago: '2027-01-05' };
   const pago = (f, monto) => ({ deuda_id: 9, tipo: 'ingreso', monto, fecha: f });
-  igual(teDebe(daniel, [], '2026-12-20'), { debe: 0, cobros: 0, pagado: 0, proximo: '2027-01-05' }, 'al día');
+  igual(teDebe(daniel, [], '2026-12-20'), { debe: 0, cobros: 0, pagado: 0, prestado: 0, proximo: '2027-01-05' }, 'al día');
   igual(teDebe(daniel, [], '2027-01-05').debe, 7000, 'se suma el mes el día del cobro');
-  igual(teDebe(daniel, [], '2027-03-10'), { debe: 21000, cobros: 3, pagado: 0, proximo: '2027-04-05' }, 'tres meses');
+  igual(teDebe(daniel, [], '2027-03-10'), { debe: 21000, cobros: 3, pagado: 0, prestado: 0, proximo: '2027-04-05' }, 'tres meses');
   igual(teDebe(daniel, [pago('2027-03-10T12:00:00Z', 14000)], '2027-03-10').debe, 7000, 'pagó dos meses');
   igual(teDebe(daniel, [pago('2026-12-09T12:00:00Z', 14000)], '2026-12-20').debe, 0, 'pago anterior a la base no cuenta');
   igual(teDebe(daniel, [pago('2027-01-06T12:00:00Z', 21000)], '2027-01-10').debe, -14000, 'adelantó');
   const prestamo = { id: 9, tipo: 'me_deben', saldo: 50000, saldo_desde: '2026-12-01T00:00:00Z', cuota: null, proximo_pago: null };
   igual(teDebe(prestamo, [pago('2026-12-05T12:00:00Z', 20000), { deuda_id: 9, tipo: 'gasto', monto: 999, fecha: '2026-12-06' }], '2026-12-20'),
-    { debe: 30000, cobros: 0, pagado: 20000, proximo: null }, 'préstamo sin cuota');
+    { debe: 30999, cobros: 0, pagado: 20000, prestado: 999, proximo: null }, 'préstamo sin cuota + lo que pagaste por la persona');
 }
 // ── Deuda que se suma cada semana (ej: psicóloga) ──
 {
@@ -75,7 +75,7 @@ igual(serviciosNuevos([{ tipo: 'gasto', categoria_id: 4, contraparte: 'Empocalda
   igual(esRecurrente(psico), true, 'es recurrente');
   igual(faltaDe(psico, [], '2026-12-15'), 0, 'antes de la primera sesión');
   igual(faltaDe(psico, [], '2026-12-16'), 80000, 'el día de la sesión se suma');
-  igual(teDebe(psico, [], '2027-01-01'), { debe: 240000, cobros: 3, pagado: 0, proximo: '2027-01-06' }, 'tres semanas');
+  igual(teDebe(psico, [], '2027-01-01'), { debe: 240000, cobros: 3, pagado: 0, prestado: 0, proximo: '2027-01-06' }, 'tres semanas');
   igual(faltaDe(psico, [abono('2026-12-31T20:00:00Z', 160000)], '2027-01-01'), 80000, 'pagó dos sesiones');
   igual(faltaDe({ ...psico, frecuencia: null, saldo: 50000 }, [], '2027-01-01'), 50000, 'sin frecuencia no se suma');
 }
