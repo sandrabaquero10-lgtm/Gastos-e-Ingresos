@@ -1067,6 +1067,174 @@ function vistaResumen() {
     </section>`;
 }
 
+// ── EXCEL ──
+// Carga la versión de la librería de Excel que sí guarda colores y negrillas (si falla, usa la normal).
+async function libExcel() {
+  if (window.XLSX?.utils) return window.XLSX;
+  try {
+    await new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'vendor/xlsx-estilos.min.js'; s.onload = ok; s.onerror = mal; document.head.append(s); });
+    if (window.XLSX?.utils) return window.XLSX;
+  } catch { /* sin colores */ }
+  return import('../vendor/xlsx.mjs');
+}
+const XL = {
+  morado: '4F46E5', verde: '1A7F4B', rojo: 'C0392B', gris: '8A8A8A', fondo: 'EEF0FF', total: 'F3F4F6',
+  pesos: '#,##0;[Red]-#,##0', pct: '0%',
+};
+// Arma una hoja a partir de filas (listas). Cada fila puede llevar una marca: { titulo }, { encabezado }, { total }.
+// Los números salen con formato de pesos; las columnas en `colorSigno` van en verde si son positivas y rojo si son negativas.
+function hojaExcel(X, filas, { anchos = [], pct = [], colorSigno = [], filtro = null } = {}) {
+  const aoa = filas.map((f) => (Array.isArray(f) ? f : f.celdas || []));
+  const h = X.utils.aoa_to_sheet(aoa);
+  h['!cols'] = anchos.map((wch) => ({ wch }));
+  filas.forEach((f, r) => {
+    const marca = Array.isArray(f) ? {} : f;
+    aoa[r].forEach((v, c) => {
+      const ref = X.utils.encode_cell({ r, c });
+      const cel = h[ref]; if (!cel) return;
+      const s = { font: {}, alignment: { vertical: 'center' } };
+      if (typeof v === 'number') {
+        const esPct = pct.includes(c) && !marca.encabezado;
+        cel.z = esPct ? XL.pct : XL.pesos; s.numFmt = cel.z;
+        if (colorSigno.includes(c) && v) s.font.color = { rgb: v > 0 ? XL.verde : XL.rojo };
+      }
+      if (marca.color && typeof v === 'number') s.font.color = { rgb: marca.color };
+      if (marca.titulo) Object.assign(s.font, { bold: true, sz: 15, color: { rgb: XL.morado } });
+      if (marca.sub) Object.assign(s.font, { italic: true, color: { rgb: XL.gris } });
+      if (marca.encabezado) { Object.assign(s.font, { bold: true, color: { rgb: 'FFFFFF' } }); s.fill = { patternType: 'solid', fgColor: { rgb: XL.morado } }; }
+      if (marca.total) { s.font.bold = true; s.fill = { patternType: 'solid', fgColor: { rgb: XL.total } }; s.border = { top: { style: 'thin', color: { rgb: XL.gris } } }; }
+      cel.s = s;
+    });
+  });
+  if (filtro) h['!autofilter'] = { ref: filtro };
+  return h;
+}
+// Totales de un mes (sin lo que es entre mis cuentas), también separados en personal y trabajo.
+function totalesExcel(mes) {
+  const t = { ing: 0, gas: 0, personal: { ing: 0, gas: 0 }, trabajo: { ing: 0, gas: 0 }, n: 0, sin: 0 };
+  for (const m of movReales()) {
+    if (!m.tipo || !m.monto || !fechaMov(m) || esInterno(m) || mesDe(fechaMov(m)) !== mes) continue;
+    const k = m.tipo === 'ingreso' ? 'ing' : 'gas', v = Number(m.monto);
+    t[k] += v; t.n++;
+    if (t[m.ambito]) t[m.ambito][k] += v;
+    if (m.estado !== 'clasificado') t.sin++;
+  }
+  return t;
+}
+const enMes = (m, mes) => fechaMov(m) && mesDe(fechaMov(m)) === mes;
+const fechaExcel = (f) => { const p = partesBogota(f); return `${p.year}-${p.month}-${p.day}`; };
+
+function hojasDelMes(X, libro, mes) {
+  const nom = nombreMes(mes), antes = mesAnterior(mes), nomAntes = nombreMes(antes).split(' ')[0];
+  const a = totalesExcel(mes), b = totalesExcel(antes);
+  // 1. Resumen
+  const fila = (txt, x, y) => ({ celdas: [txt, x, y, x - y] });
+  const r = [
+    { titulo: true, celdas: [`Mis cuentas · ${nom}`] },
+    { sub: true, celdas: [`Hecho el ${fechaExcel(new Date())} · ${a.n} movimientos`] },
+    [],
+    { encabezado: true, celdas: ['', 'Este mes', `En ${nomAntes.toLowerCase()}`, 'Diferencia'] },
+    fila('💰 Entró (ingresos)', a.ing, b.ing),
+    fila('💸 Salió (gastos)', a.gas, b.gas),
+    { total: true, ...fila('✅ Te quedó', a.ing - a.gas, b.ing - b.gas) },
+    [],
+    { encabezado: true, celdas: ['', 'Ingresos', 'Gastos', 'Te quedó'] },
+    ['🏠 Personal', a.personal.ing, a.personal.gas, a.personal.ing - a.personal.gas],
+    ['💼 Trabajo', a.trabajo.ing, a.trabajo.gas, a.trabajo.ing - a.trabajo.gas],
+  ];
+  if (b.gas) {
+    const dif = a.gas - b.gas;
+    r.push([], { sub: true, celdas: [dif > 0 ? `Gastaste ${pesos(dif)} más que en ${nomAntes.toLowerCase()}.` : dif < 0 ? `Gastaste ${pesos(-dif)} menos que en ${nomAntes.toLowerCase()} 👏` : `Gastaste lo mismo que en ${nomAntes.toLowerCase()}.`] });
+  }
+  XLSX_agregar(X, libro, hojaExcel(X, r, { anchos: [26, 16, 16, 16], colorSigno: [3] }), 'Resumen');
+
+  // 2. Por categoría (gastos con presupuesto, luego ingresos)
+  const porCat = (tipo) => {
+    const x = {};
+    for (const m of movReales()) if (m.tipo === tipo && m.monto && !esInterno(m) && enMes(m, mes)) {
+      const k = m.estado === 'clasificado' && m.categoria_id ? m.categoria_id : 'sin';
+      x[k] = (x[k] || 0) + Number(m.monto);
+    }
+    return Object.entries(x).sort((p, q) => q[1] - p[1]);
+  };
+  const tope = presupuestos();
+  const nombreCat = (k) => (k === 'sin' ? 'Sin clasificar' : `${categoria(Number(k))?.icono || ''} ${categoria(Number(k))?.nombre || 'Otra'}`.trim());
+  const ambCat = (k) => ({ trabajo: 'Trabajo', personal: 'Personal' })[categoria(Number(k))?.ambito] || '';
+  const gastos = porCat('gasto'), ingresos = porCat('ingreso');
+  const c = [
+    { titulo: true, celdas: [`En qué se fue la plata · ${nom}`] }, [],
+    { encabezado: true, celdas: ['Categoría', 'Personal/Trabajo', 'Gastado', '% del total', 'Presupuesto', 'Te sobra / te pasaste'] },
+    ...gastos.map(([k, v]) => {
+      const t = Number(tope[k]) || 0;
+      return { celdas: [nombreCat(k), ambCat(k), v, a.gas ? v / a.gas : 0, t || '', t ? t - v : ''] };
+    }),
+    { total: true, celdas: ['Total gastos', '', a.gas, a.gas ? 1 : 0, '', ''] },
+    [],
+    { encabezado: true, celdas: ['De dónde entró', 'Personal/Trabajo', 'Recibido', '% del total'] },
+    ...ingresos.map(([k, v]) => [nombreCat(k), ambCat(k), v, a.ing ? v / a.ing : 0]),
+    { total: true, celdas: ['Total ingresos', '', a.ing, a.ing ? 1 : 0] },
+  ];
+  XLSX_agregar(X, libro, hojaExcel(X, c, { anchos: [28, 16, 14, 11, 14, 20], pct: [3], colorSigno: [5] }), 'Por categoría');
+
+  // 3. Deudas
+  const deudas = soloDeudas();
+  if (deudas.length) {
+    const abonosMes = deudas.flatMap((d) => abonosDe(d, movReales()).filter((m) => enMes(m, mes)).map((m) => ({ d, m })))
+      .sort((p, q) => fechaMov(p.m).localeCompare(fechaMov(q.m)));
+    const filas = [
+      { titulo: true, celdas: [`Deudas · ${nom}`] }, [],
+      { encabezado: true, celdas: ['Deuda', 'Abonaste este mes', 'Te falta hoy', 'Cuota', 'Próximo pago'] },
+      ...deudas.map((d) => [d.nombre, abonosDe(d, movReales()).filter((m) => enMes(m, mes)).reduce((s, m) => s + Number(m.monto), 0),
+        falta(d), Number(d.cuota) || '', d.proximo_pago || '']),
+      { total: true, celdas: ['Total', abonosMes.reduce((s, x) => s + Number(x.m.monto), 0), deudas.reduce((s, d) => s + falta(d), 0), '', ''] },
+    ];
+    if (abonosMes.length) {
+      filas.push([], { encabezado: true, celdas: ['Fecha', 'Deuda', 'Valor', 'A qué fue', ''] },
+        ...abonosMes.map(({ d, m }) => [fechaExcel(fechaMov(m)), d.nombre, Number(m.monto), textoAbono(d, m)]));
+    }
+    const compras = deudas.flatMap((d) => comprasDe(d).map((cc) => ({ d, c: cc })));
+    if (compras.length) {
+      filas.push([], { encabezado: true, celdas: ['Compra', 'Deuda', 'Valor', 'Cuotas pagadas', 'Abonado (total)'] },
+        ...compras.map(({ d, c: cc }) => [cc.nombre, d.nombre, Number(cc.valor) || '', `${cc.cuotas_pagadas} de ${cc.cuotas_total}`, abonadoCompra(cc) || '']));
+    }
+    XLSX_agregar(X, libro, hojaExcel(X, filas, { anchos: [24, 18, 16, 30, 16] }), 'Deudas');
+  }
+
+  // 4. Te deben
+  const personas = meDeben();
+  if (personas.length) {
+    const delMesP = (d, tipo) => movReales().filter((m) => m.deuda_id === d.id && m.tipo === tipo && enMes(m, mes));
+    const suma = (l) => l.reduce((s, m) => s + Number(m.monto), 0);
+    const filas = [
+      { titulo: true, celdas: [`Te deben · ${nom}`] }, [],
+      { encabezado: true, celdas: ['Persona', 'Te debe hoy', 'Te pagó este mes', 'Pagaste por ella/él este mes', 'Cuota'] },
+      ...personas.map((d) => [d.nombre, debeHoy(d).debe, suma(delMesP(d, 'ingreso')), suma(delMesP(d, 'gasto')), Number(d.cuota) ? `${pesos(d.cuota)} ${cadaTxt(d)}` : '']),
+      { total: true, celdas: ['Total', personas.reduce((s, d) => s + Math.max(0, debeHoy(d).debe), 0), personas.reduce((s, d) => s + suma(delMesP(d, 'ingreso')), 0), personas.reduce((s, d) => s + suma(delMesP(d, 'gasto')), 0), ''] },
+    ];
+    const movs = personas.flatMap((d) => movReales().filter((m) => m.deuda_id === d.id && enMes(m, mes)).map((m) => ({ d, m })))
+      .sort((p, q) => fechaMov(p.m).localeCompare(fechaMov(q.m)));
+    if (movs.length) {
+      filas.push([], { encabezado: true, celdas: ['Fecha', 'Persona', 'Valor', 'Qué fue', ''] },
+        ...movs.map(({ d, m }) => ({ color: m.tipo === 'ingreso' ? XL.verde : XL.rojo, celdas: [fechaExcel(fechaMov(m)), d.nombre, Number(m.monto), m.tipo === 'ingreso' ? 'Te pagó' : 'Pagaste por ella/él'] })));
+    }
+    XLSX_agregar(X, libro, hojaExcel(X, filas, { anchos: [22, 16, 18, 26, 18] }), 'Te deben');
+  }
+
+  // 5. Ahorros
+  const ms = metas();
+  if (ms.length) {
+    const mov = (d, tipo) => movReales().filter((m) => m.deuda_id === d.id && m.tipo === tipo && enMes(m, mes)).reduce((s, m) => s + Number(m.monto), 0);
+    const filas = [
+      { titulo: true, celdas: [`Ahorros · ${nom}`] }, [],
+      { encabezado: true, celdas: ['Meta', 'Metiste este mes', 'Sacaste este mes', 'Llevas', 'Meta', '% logrado', 'Para cuándo'] },
+      ...ms.map((d) => { const l = ahorrado(d), o = Number(d.cuota) || 0; return [d.nombre, mov(d, 'gasto'), mov(d, 'ingreso'), l, o || '', o ? Math.min(1, l / o) : '', d.proximo_pago || '']; }),
+      { total: true, celdas: ['Total', ms.reduce((s, d) => s + mov(d, 'gasto'), 0), ms.reduce((s, d) => s + mov(d, 'ingreso'), 0), ms.reduce((s, d) => s + ahorrado(d), 0), '', '', ''] },
+    ];
+    XLSX_agregar(X, libro, hojaExcel(X, filas, { anchos: [22, 16, 16, 14, 14, 11, 14], pct: [5] }), 'Ahorros');
+  }
+}
+function XLSX_agregar(X, libro, hoja, nombre) { X.utils.book_append_sheet(libro, hoja, nombre); }
+
 async function exportar(formato, alcance) {
   const lista = (alcance === 'mes' ? delMes()
     : alcance === 'anio' ? movReales().filter((m) => fechaMov(m) && mesDe(fechaMov(m)).startsWith(est.anio + '-'))
@@ -1098,32 +1266,38 @@ async function exportar(formato, alcance) {
     return descargar(new Blob([csv], { type: 'text/csv;charset=utf-8' }), nombre + '.csv');
   }
   aviso('Preparando Excel…');
-  const XLSX = await import('../vendor/xlsx.mjs');
-  const hoja = XLSX.utils.json_to_sheet(filas);
-  hoja['!cols'] = [12, 7, 9, 16, 24, 36, 14, 16, 30, 14, 9, 14].map((wch) => ({ wch }));
-  for (let i = 0; i < filas.length; i++) for (const col of ['G', 'H']) { const ref = `${col}${i + 2}`; if (hoja[ref]) hoja[ref].z = '#,##0'; }
-  const libro = XLSX.utils.book_new();
+  const X = await libExcel();
+  // Movimientos: encabezado de color, gastos en rojo, ingresos en verde, filtros y totales al final.
+  const cols = ['Fecha', 'Hora', 'Tipo', 'Personal/Trabajo', 'Categoría', 'Descripción', 'Monto', 'Monto con signo', 'Nota', 'Deuda', 'Origen', 'Estado'];
+  const reales = lista.filter((m) => !esInterno(m));
+  const ing = reales.filter((m) => m.tipo === 'ingreso').reduce((s, m) => s + Number(m.monto || 0), 0);
+  const gas = reales.filter((m) => m.tipo === 'gasto').reduce((s, m) => s + Number(m.monto || 0), 0);
+  const vacia = (txt, i, v) => { const f = cols.map(() => ''); f[5] = txt; f[i] = v; return f; };
+  const filasMov = [
+    { encabezado: true, celdas: cols },
+    ...filas.map((f, i) => ({ color: esInterno(lista[i]) ? XL.gris : lista[i].tipo === 'ingreso' ? XL.verde : XL.rojo, celdas: cols.map((k) => f[k]) })),
+    [],
+    { total: true, color: XL.verde, celdas: vacia('Total ingresos', 6, ing) },
+    { total: true, color: XL.rojo, celdas: vacia('Total gastos', 6, gas) },
+    { total: true, celdas: vacia('Te quedó', 7, ing - gas) },
+  ];
+  const hoja = hojaExcel(X, filasMov, { anchos: [12, 7, 16, 16, 24, 36, 14, 16, 30, 14, 9, 14], filtro: `A1:L${filas.length + 1}` });
+  const libro = X.utils.book_new();
+  if (alcance === 'mes') hojasDelMes(X, libro, est.mes);
   if (alcance === 'anio') {
     const d = datosAnio(est.anio);
-    const porMes = d.meses.map((m) => ({ Mes: m.largo, Ingresos: m.ing, Gastos: m.gas, Balance: m.ing - m.gas }));
-    porMes.push({ Mes: 'TOTAL', Ingresos: d.ingresos, Gastos: d.gastos, Balance: d.ingresos - d.gastos });
-    const hMes = XLSX.utils.json_to_sheet(porMes);
-    hMes['!cols'] = [14, 16, 16, 16].map((wch) => ({ wch }));
-    const renta = [
-      { Concepto: 'Ingresos de trabajo', Valor: d.amb.trabajo.ing },
-      { Concepto: 'Gastos de trabajo', Valor: d.amb.trabajo.gas },
-      { Concepto: 'Ganancia neta de trabajo', Valor: d.amb.trabajo.ing - d.amb.trabajo.gas },
-      { Concepto: 'Ingresos personales', Valor: d.amb.personal.ing },
-      { Concepto: 'Gastos personales', Valor: d.amb.personal.gas },
-    ];
-    const hRenta = XLSX.utils.json_to_sheet(renta);
-    hRenta['!cols'] = [{ wch: 28 }, { wch: 16 }];
-    for (const h of [hMes, hRenta]) for (const ref of Object.keys(h)) if (!ref.startsWith('!') && typeof h[ref].v === 'number') h[ref].z = '#,##0';
-    XLSX.utils.book_append_sheet(libro, hRenta, 'Para la renta');
-    XLSX.utils.book_append_sheet(libro, hMes, 'Por mes');
+    const porMes = [{ encabezado: true, celdas: ['Mes', 'Ingresos', 'Gastos', 'Balance'] },
+      ...d.meses.map((m) => [m.largo, m.ing, m.gas, m.ing - m.gas]),
+      { total: true, celdas: ['TOTAL', d.ingresos, d.gastos, d.ingresos - d.gastos] }];
+    const renta = [{ encabezado: true, celdas: ['Concepto', 'Valor'] },
+      ['Ingresos de trabajo', d.amb.trabajo.ing], ['Gastos de trabajo', d.amb.trabajo.gas],
+      { total: true, celdas: ['Ganancia neta de trabajo', d.amb.trabajo.ing - d.amb.trabajo.gas] },
+      ['Ingresos personales', d.amb.personal.ing], ['Gastos personales', d.amb.personal.gas]];
+    XLSX_agregar(X, libro, hojaExcel(X, renta, { anchos: [28, 16] }), 'Para la renta');
+    XLSX_agregar(X, libro, hojaExcel(X, porMes, { anchos: [14, 16, 16, 16], colorSigno: [3] }), 'Por mes');
   }
-  XLSX.utils.book_append_sheet(libro, hoja, 'Movimientos');
-  XLSX.writeFile(libro, nombre + '.xlsx');
+  XLSX_agregar(X, libro, hoja, 'Movimientos');
+  X.writeFile(libro, nombre + '.xlsx');
 }
 
 function descargar(blob, nombre) {
@@ -1918,13 +2092,14 @@ async function agregarFactura(id) {
 
 // ── HISTORIAL DE ABONOS de una deuda ──
 // A qué compras o sesiones fue el abono (si lo dijiste al guardarlo).
-function detalleAbono(d, m) {
+function textoAbono(d, m) {
   const compras = abonosCompras()[m.id];
-  if (compras) return `<small>${Object.entries(compras).map(([cid, v]) => `${esc(est.compras.find((c) => c.id === Number(cid))?.nombre || 'Compra')}: ${pesos(v)}`).join(' · ')}</small>`;
+  if (compras) return Object.entries(compras).map(([cid, v]) => `${est.compras.find((c) => c.id === Number(cid))?.nombre || 'Compra'}: ${pesos(v)}`).join(' · ');
   const ses = asignaciones()[m.id];
-  if (ses) return `<small>Pagó: ${ses.map((k) => (k === 'antes' ? 'lo que debías antes' : `sesión del ${diaCorto(k)}`)).join(', ')}</small>`;
+  if (ses) return `Pagó: ${ses.map((k) => (k === 'antes' ? 'lo que debías antes' : `sesión del ${diaCorto(k)}`)).join(', ')}`;
   return '';
 }
+const detalleAbono = (d, m) => { const t = textoAbono(d, m); return t ? `<small>${esc(t)}</small>` : ''; };
 async function historialAbonos(id) {
   const d = deuda(id);
   const lista = abonosDe(d, movReales()).sort((a, b) => fechaMov(b).localeCompare(fechaMov(a)));
